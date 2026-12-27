@@ -1,24 +1,47 @@
+# HDFS BAT training. run.py writes the resolved config (outputs/hdfs/s44/config/training.yaml) and runs it.
+seeds: [44]
+
 lr: 0.0001
+# Block = one HDFS block (all lines with its block ID), blocks in time order (python run.py data hdfs).
+# The first 80% of the blocks form the training period: its normal blocks train; all later blocks are
+# the test set. One model input per block, padded to win_size 50; a block longer than 50 events is cut
+# into consecutive inputs of at most block_chunk events, and its score is the highest of its inputs'.
 win_size: 50
+block_chunk: 20
+# Each event's features: the previous 9 events of its block and the event itself, plus its block's
+# template counts and their kNN consistency with the training blocks: 46 values per event.
 data_seq_len: 10
-input_c: 10
-output_c: 10
+input_c: 46
+output_c: 46
 dataset: "HDFS"
 mode: "train"
 data_path: "data/HDFS"
-model_save_path: "checkpoints/bat/hdfs"
-# Master seed (the released checkpoints' seed): eval scores every learner
-# deterministically with it, so rerunning reproduces the released thresholds.
-seed: 62
+model_save_path: "checkpoints/bat/hdfs/s{seed}"
+threshold_output: "outputs/hdfs/s{seed}/thresholds_cloud.yaml"
 
+# The BAT grid: 81 learners. These four lists also fix every learner's bagging seed
+# (cesal_core/utils/random_state.py).
 num_epochs: [3, 6, 10]
 k: [3, 4, 5]
 e_layer_num: [3, 6, 8]
 batch_size: [32, 64, 96]
 
-# ── EM-GMM automated thresholding (Sec. 3.5.1) ───────────────────────────────
-gmm_n_components: 2
-gmm_covariance_type: "tied"
+# ── EM-GMM automated thresholding (Sec. 3.5.1), per learner ───────────────────
+# BIC picks the number of components (2..8); components ordered by mean, the lowest-mean ones
+# accumulated until their weights reach gmm_majority; threshold = that percentile of the learner's
+# out-of-bag training-block scores + test-block scores (no labels).
+gmm_covariance_type: "full"
+gmm_majority: 0.5
 gmm_max_iter: 100
 gmm_init_params: "k-means++"
 gmm_n_init: 10
+gmm_fit_on_thre: true
+threshold_data: "out_of_bag"
+
+# ── Inputs ────────────────────────────────────────────────────────────────────
+# Templates absent from the training blocks are numbered below every training template (no labels).
+event_mapping: "shared_unseen_first"
+# Bagging draws whole training blocks with replacement, kept in time order, block i with probability
+# proportional to n(c_i)^(-1/2), n(c_i) = training blocks with the same template counts.
+bootstrap: "blocks_sqrt"
+count_features: true

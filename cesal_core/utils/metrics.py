@@ -35,8 +35,7 @@ def evaluate(gt: np.ndarray, pred: np.ndarray, prefix: str = "",
     scores = Scores(accuracy * 100, precision * 100, recall * 100, f_score * 100)
 
     run = steps.current_run()
-    # Indented to sit inside the step block. Keep the wording: dashboard/app.py's
-    # _parse_log_metrics and the front end regex-match this line.
+    # Indented to sit inside the step block.
     indent = " " * steps.body_indent()
     label = f"[{prefix}] " if prefix else ""
     logging.log(

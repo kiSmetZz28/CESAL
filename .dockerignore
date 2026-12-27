@@ -1,5 +1,6 @@
-# The image carries the tracked repository only. Everything below is either fetched at
-# run time (checkpoints, LLM weights), installed during the build (ExecuTorch), or local state.
+# The image carries the tracked repository only. Everything below is either mounted at run
+# time (raw logs and built data, checkpoints, outputs), installed during the build
+# (ExecuTorch), fetched on first use (LLM weights), or local state.
 
 # ── Git and editor state ─────────────────────────────────────────────────────
 .git/
@@ -14,17 +15,20 @@ build/
 dist/
 *.egg-info/
 
-# ── Checkpoints — fetched by `run.py download` into a mounted volume ─────────
+# ── Checkpoints — produced by `run.py train`/`convert` into a mounted volume ──
 checkpoints/
+
+# ── Loghub raw logs and built data — mounted; only the HDFS open set is kept ─
+data/OpenStack/
+data/HDFS/*
+!data/HDFS/open_set/
 
 # ── ExecuTorch — installed during the build by tools/setup_executorch.py ─────
 cesal_inference_pipeline/executorch/
 cesal_inference_pipeline/executorch.zip
 
-# ── Run outputs — keep only the tracked thresholds and Table 7 reference ─────
+# ── Run outputs — keep only the Table 7 reference ────────────────────────────
 outputs/*/*
-!outputs/*/thresholds_cloud.yaml
-!outputs/*/thresholds_edge.yaml
 !outputs/hdfs/llm/table7_reference_metrics.csv
 
 # ── Runtime artefacts ────────────────────────────────────────────────────────
@@ -32,7 +36,3 @@ logs/
 **/__pycache__/
 **/*.pyc
 **/.pytest_cache/
-dashboard/cesal.db
-dashboard/*.bak
-**/*.mp4
-data/OpenStack/raw/

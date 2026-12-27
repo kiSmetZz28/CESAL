@@ -1,10 +1,10 @@
 """Routing-ratio sweep: run the pipeline at several ratios and tabulate the results.
 
-The routing ratio is the fraction of events escalated to the cloud. Only routing, cloud
-and merge depend on it, so the edge scan (hours on HDFS) runs once and is reused.
+The routing ratio is the fraction of blocks escalated to the cloud. Only routing, cloud
+and merge depend on it, so the edge scan runs once and is reused.
 
 Usage (from project root):
-    python -m cesal_inference_pipeline.sweep --config configs/inference/os.yaml \\
+    python -m cesal_inference_pipeline.sweep --config outputs/os/s59/config/inference.yaml \\
         --ratios 0.05,0.1,0.2,0.3
     python run.py sweep os 0.05,0.1,0.2,0.3
 """
@@ -29,8 +29,8 @@ from cesal_inference_pipeline.run import run_inference
 _ABOUT = """
 Measure what cloud escalation contributes, as a function of how much is sent.
 
-The routing ratio is the share of log events the edge tier escalates for cloud
-verification. A higher ratio sends more events for cloud processing; its effect
+The routing ratio is the share of blocks the edge tier escalates for cloud
+verification. A higher ratio sends more blocks for cloud processing; its effect
 on detection scores is measured here. This runs the pipeline at each ratio and
 reports the results side by side; the expensive on-device scan is performed once
 and reused, since it does not depend on the ratio.
@@ -65,7 +65,7 @@ def sweep(config_path: str, ratios: List[float]) -> bool:
     """Run every ratio; return True only when each produced a fresh result."""
     cfg = load_config(config_path)
     dataset = cfg['dataset']
-    base = cfg.get('output_dir', str(Path('outputs') / dataset.lower()))
+    base = cfg['output_dir']
     mkdir(base)
 
     # Each ratio's run reports its own four steps, so the sweep only frames them.
@@ -82,7 +82,7 @@ def sweep(config_path: str, ratios: List[float]) -> bool:
 
     edge_source = None
     rows = []
-    edge_files = ('edge_preds.npy', 'edge_preds_raw.npy', 'ground_truth.npy', 'energy_matrix.npy')
+    edge_files = ('edge_preds_raw.npy', 'ground_truth.npy', 'energy_matrix.npy')
     for r in ratios:
         out_dir = os.path.join(base, f"ratio_{int(round(r * 100)):02d}")
         logging.info("")
@@ -105,7 +105,7 @@ def sweep(config_path: str, ratios: List[float]) -> bool:
             logging.error("Ratio %.0f%% failed: %s", r * 100, exc)
 
         # A completed edge scan is reusable even if its subsequent cloud stage
-        # failed. Require all four files to be fresh to reject partial scans.
+        # failed. Require all its files to be fresh to reject partial scans.
         if edge_source is None:
             after_edge = {name: _file_stamp(os.path.join(out_dir, name)) for name in edge_files}
             if all(after_edge[name] is not None and after_edge[name] != before_edge[name]
@@ -134,7 +134,7 @@ def sweep(config_path: str, ratios: List[float]) -> bool:
     csv_path = os.path.join(base, "routing_ratio_sweep.csv")
     with open(csv_path, "w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["routing_ratio", "events_escalated", "events_total",
+        w.writerow(["routing_ratio", "blocks_escalated", "blocks_total",
                     "precision", "recall", "f1"])
         for r, sc in rows:
             if sc is None:
@@ -152,8 +152,8 @@ def sweep(config_path: str, ratios: List[float]) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="CESAL routing-ratio sweep.")
-    parser.add_argument('--config', default='configs/inference/os.yaml',
-                        help='Path to the inference YAML config.')
+    parser.add_argument('--config', required=True,
+                        help="Path to an inference YAML config (run.py sweep passes each seed's).")
     parser.add_argument('--ratios', default='0.05,0.1,0.2,0.3',
                         help='Comma-separated routing ratios, e.g. 0.05,0.1,0.2,0.3')
     args, _ = parser.parse_known_args()

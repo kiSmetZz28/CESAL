@@ -1,15 +1,15 @@
 """Convert trained EMAT checkpoints to quantized ExecuTorch .pte files (Q-BAT).
 
 Each .pte file is a self-contained, A8W4-quantized model that runs on the
-ExecuTorch CPU backend. The exported model takes a single window tensor of
-shape [1, win_size, input_c] and returns a 1-D energy tensor of length win_size.
+ExecuTorch CPU backend. The exported model takes one input tensor of shape
+[1, win_size, input_c] (one block) and returns a 1-D energy tensor of length win_size.
 
-Usage — convert one specific model:
-    python quantization/qbat_export.py --config configs/training/os.yaml \\
-        --num_epochs 3 --k 3 --e_layer_num 3 --batch_size 32
+Usage — convert the learners of one seed's deployed trio (run.py convert does this):
+    python quantization/qbat_export.py --config outputs/os/s59/config/training.yaml \\
+        --learners e6_k4_l3_b32,e6_k4_l3_b64,e6_k5_l3_b64 --output_dir checkpoints/qbat/os/s59
 
-Usage — convert every combination in the sweep (all Q-BAT models):
-    python quantization/qbat_export.py --config configs/training/os.yaml --all
+Usage — convert every learner of the grid:
+    python quantization/qbat_export.py --config outputs/os/s59/config/training.yaml --all
 """
 import argparse
 import logging
@@ -20,10 +20,6 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
-from torch.export import export, ExportedProgram
-from executorch.exir import EdgeProgramManager, ExecutorchBackendConfig, to_edge
-from torchao.quantization import quantize_, int8_dynamic_activation_int4_weight
-from torchao.utils import unwrap_tensor_subclass
 
 # Run as a script (as run.py does), so put the project root on the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -58,7 +54,7 @@ def _ensure_flatc() -> None:
 
 from cesal_core.models.EMAT import EMAT
 from cesal_core.utils import steps
-from cesal_core.utils.energy import my_kl_loss
+from cesal_core.utils.energy import energy_temperature, my_kl_loss
 from cesal_core.utils.config import load_config, setup_logging
 from cesal_core.utils.io import mkdir
 from cesal_core.utils.steps import StepReporter
@@ -79,10 +75,11 @@ class _ExportableEMAT(nn.Module):
     """EMAT with energy scoring fused into forward(): [1, win_size, input_c] -> 1-D
     energies of length win_size, tensor-only so the scorer exports as one program."""
 
-    def __init__(self, emat: nn.Module, win_size: int):
+    def __init__(self, emat: nn.Module, win_size: int, temperature: float):
         super().__init__()
         self.model = emat
         self.win_size = win_size
+        self.temperature = temperature   # KL temperature: 1 / e_layers (energy_temperature)
         self.criterion = nn.MSELoss(reduction='none')
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -98,11 +95,11 @@ class _ExportableEMAT(nn.Module):
                 .repeat(1, 1, 1, self.win_size)
             )
             if u == 0:
-                series_loss = my_kl_loss(series[u], norm.detach()) * 50
-                prior_loss  = my_kl_loss(norm, series[u].detach()) * 50
+                series_loss = my_kl_loss(series[u], norm.detach()) * self.temperature
+                prior_loss  = my_kl_loss(norm, series[u].detach()) * self.temperature
             else:
-                series_loss = series_loss + my_kl_loss(series[u], norm.detach()) * 50
-                prior_loss  = prior_loss  + my_kl_loss(norm, series[u].detach()) * 50
+                series_loss = series_loss + my_kl_loss(series[u], norm.detach()) * self.temperature
+                prior_loss  = prior_loss  + my_kl_loss(norm, series[u].detach()) * self.temperature
 
         metric = torch.softmax((-series_loss - prior_loss), dim=-1)
         energy = metric * loss
@@ -117,9 +114,18 @@ def convert_one(
     input_c: int,
     output_c: int,
     e_layer_num: int,
-    seed: int = 42,
+    seed: int,
+    temperature: float,
 ) -> None:
-    """Export and A8W4-quantize one EMAT .pth checkpoint into a .pte file."""
+    """Export and A8W4-quantize one EMAT .pth checkpoint into a .pte file (``temperature``:
+    the anomaly score's KL temperature, as the cloud scores the same learner)."""
+    # Edge-environment packages, imported here so that _ExportableEMAT is importable
+    # anywhere torch is (all_trios scores it in the cloud environment).
+    from torch.export import export, ExportedProgram
+    from executorch.exir import EdgeProgramManager, ExecutorchBackendConfig, to_edge
+    from torchao.quantization import quantize_, int8_dynamic_activation_int4_weight
+    from torchao.utils import unwrap_tensor_subclass
+
     seed_training(seed)
     device = torch.device("cpu")
     dtype = torch.float32
@@ -129,12 +135,11 @@ def convert_one(
     emat = EMAT(win_size=win_size, enc_in=input_c, c_out=output_c, e_layers=e_layer_num)
     emat.load_state_dict(torch.load(src_ckpt, map_location=device, weights_only=True))
 
-    model = _ExportableEMAT(emat, win_size=win_size)
+    model = _ExportableEMAT(emat, win_size=win_size, temperature=temperature)
     model.eval().to(dtype=dtype, device=device)
 
-    # A8W4: int8 dynamic activations, int4 weights (~8x smaller). torchao's quantize_ is
-    # used because Int8DynActInt4WeightQuantizer asserts `not mod.bias`, and all 16 of
-    # EMAT's Linear layers have biases.
+    # A8W4: int8 dynamic activations, int4 weights. torchao's quantize_ is used because
+    # Int8DynActInt4WeightQuantizer asserts `not mod.bias`, and every Linear layer of EMAT has a bias.
     step.progress_note(f"{Path(dst_pte).stem} — quantizing")
     quantize_(model, int8_dynamic_activation_int4_weight())
     # torch.export needs quantize_'s tensor subclasses unwrapped into plain tensors.
@@ -173,26 +178,35 @@ def main() -> None:
     parser.add_argument("--e_layer_num",type=int, default=None)
     parser.add_argument("--batch_size", type=int, default=None)
     parser.add_argument("--output_dir", type=str, default=None,
-                        help="Directory to write .pte files (default: checkpoints/qbat/<dataset>).")
+                        help="Directory to write .pte files (default: checkpoints/qbat/<dataset>/s<seed>).")
     parser.add_argument("--all", action="store_true",
                         help="Convert every combination in the hyperparameter sweep.")
-    parser.add_argument('--seed', type=int, default=62,
-                        help='Master seed recorded in the .pte sidecar, matching the seed '
-                             'the checkpoints were trained with (default: 62). Export is '
-                             'seed-independent, so this affects provenance only.')
+    parser.add_argument("--learners", type=str, default=None,
+                        help="Comma-separated learners to convert (e.g. e6_k4_l3_b32,e6_k4_l3_b64), "
+                             "such as the edge trio listed in an inference config.")
+    parser.add_argument('--seed', type=int, default=None,
+                        help="Master seed recorded in the .pte sidecar, matching the seed the "
+                             "checkpoints were trained with (default: the config's seed). "
+                             "Export is seed-independent, so this affects provenance only.")
     args = parser.parse_args()
 
     cfg      = load_config(args.config)
+    if args.seed is None:
+        args.seed = int(cfg["seed"])
     win_size = cfg["win_size"]
     input_c  = cfg["input_c"]
     output_c = cfg.get("output_c", input_c)
     dataset  = cfg["dataset"]
     src_dir  = cfg["model_save_path"]
     src_path = Path(src_dir)
-    dst_dir  = args.output_dir or str(src_path.parent.parent / "qbat" / src_path.name)
+    # checkpoints/bat/<dataset>/s<seed> -> checkpoints/qbat/<dataset>/s<seed>
+    dst_dir  = args.output_dir or str(src_path.parents[2] / "qbat" / src_path.parent.name / src_path.name)
 
     if args.all:
         combos = list(product(cfg["num_epochs"], cfg["k"], cfg["e_layer_num"], cfg["batch_size"]))
+    elif args.learners:
+        combos = [tuple(int(part[1:]) for part in name.strip().split("_"))
+                  for name in args.learners.split(",") if name.strip()]
     else:
         combos = [(
             args.num_epochs  or cfg["num_epochs"][0],
@@ -208,11 +222,14 @@ def main() -> None:
     with rep.step("locate") as st:
         st.detail("reading from", src_dir)
         st.detail("writing to", dst_dir)
-        pending, missing = [], []
+        pending, missing, done = [], [], []
         for num_epochs, k, e_layers, batch_size in combos:
             fileparam = f"e{num_epochs}_k{k}_l{e_layers}_b{batch_size}"
             src = os.path.join(src_dir, f"{dataset}_{fileparam}_checkpoint.pth")
             dst = os.path.join(dst_dir, f"{dataset}_{fileparam}.pte")
+            if os.path.exists(dst):
+                done.append(fileparam)   # exported earlier: kept, not exported again
+                continue
             (pending if os.path.exists(src) else missing).append(
                 (fileparam, src, dst, e_layers)
             )
@@ -221,11 +238,16 @@ def main() -> None:
                     f"and will be skipped — run 'train' first to create them.")
         st.outcome(**{
             "learners requested": len(combos),
+            "already exported": len(done),
             "ready to convert": len(pending),
             "missing": len(missing),
             "size on disk now": f"{sum(_mb(p[1]) for p in pending):.1f} MB",
         })
 
+    if not pending and done and not missing:
+        rep.skip("convert", f"All {len(done)} requested learners are already exported in {dst_dir}.")
+        rep.finish(outputs=dst_dir)
+        sys.exit(0)
     if not pending:
         rep.skip("convert", "None of the requested learners are on disk, so there is "
                             "nothing to convert.")
@@ -244,8 +266,9 @@ def main() -> None:
                     raise FileExistsError(f'Export already exists: {dst}; choose a new output directory.')
                 parameters = tuple(int(part[1:]) for part in fileparam.split('_'))
                 seed = model_seed(args.seed, dataset, parameters)
-                convert_one(src, dst, win_size, input_c, output_c, e_layers, seed)
-                write_json(dst + '.json', dict(seed=seed, master_seed=args.seed,
+                temperature = energy_temperature(e_layers)
+                convert_one(src, dst, win_size, input_c, output_c, e_layers, seed, temperature)
+                write_json(dst + '.json', dict(seed=seed, master_seed=args.seed, energy_temperature=temperature,
                     source_checkpoint=src, source_sha256=sha256(src), pte_sha256=sha256(dst),
                     exporter_sha256=sha256(__file__), environment=environment(),
                     input_shape=[1, win_size, input_c], quantization='int8_dynamic_activation_int4_weight'))

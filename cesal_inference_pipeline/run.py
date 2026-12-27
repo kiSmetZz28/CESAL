@@ -1,9 +1,9 @@
 """Inference pipeline orchestrator.
 
-1. edge   : Q-BAT scores every window, per learner         [cesal-edge]
-2. route  : Mahalanobis routing selects events             [cesal-edge]
-3. cloud  : BAT scores routed events in complete windows   [cesal-cloud, subprocess]
-4. hybrid : merge predictions and report metrics           [cesal-cloud, subprocess]
+1. edge   : the Q-BAT trio scores every test block          [cesal-edge]
+2. route  : Mahalanobis routing selects blocks              [cesal-edge]
+3. cloud  : BAT re-scores the routed blocks                 [cesal-cloud, subprocess]
+4. hybrid : merge predictions and report metrics            [cesal-cloud, subprocess]
 
 Steps 3-4 run cloud_runner.py under the interpreter from _detect_cloud_python().
 """
@@ -25,6 +25,7 @@ import yaml
 from cesal_core.data.loaders import get_loader_segment
 from cesal_core.utils import steps
 from cesal_core.utils.config import load_config, setup_logging
+from cesal_core.utils.energy import split_blocks
 from cesal_core.utils.io import mkdir
 from cesal_core.utils.metrics import evaluate
 from cesal_core.utils.steps import StepReporter
@@ -38,83 +39,56 @@ _ABOUT = """
 Run the full CESAL detection pipeline: edge detection, uncertainty routing,
 cloud verification, and the merge of the two.
 
-The quantized Q-BAT ensemble scores events in complete test windows. Distance-based
-routing selects a share of events for the full-precision BAT ensemble, packed into
-complete cloud windows. Cloud-verified events receive BAT verdicts; any remaining
-events keep their edge verdicts.
+The quantized Q-BAT trio scores every test block. Distance-based routing selects a
+share of the blocks for the full-precision BAT ensemble. Cloud-verified blocks
+receive BAT verdicts; the remaining blocks keep their edge verdicts.
 """
 
 
+def conda_env_python(name: str) -> str:
+    """The python of conda environment `name` (under the active conda's base, else ~/miniconda3,
+    ~/miniforge3 or ~/anaconda3), or '' when there is none."""
+    bases = [Path(os.environ["CONDA_EXE"]).resolve().parents[1]] if os.environ.get("CONDA_EXE") else []
+    bases += [Path.home() / base for base in ("miniconda3", "miniforge3", "anaconda3")]
+    for base in bases:
+        candidate = base / "envs" / name / "bin" / "python"
+        if candidate.exists():
+            return str(candidate)
+    return ""
+
+
 def _detect_cloud_python() -> str:
-    """cesal-cloud interpreter: $CESAL_CLOUD_PYTHON, else ~/miniconda3/envs/cesal-cloud,
+    """cesal-cloud interpreter: $CESAL_CLOUD_PYTHON, else the conda environment cesal-cloud,
     else sys.executable (single-environment setups)."""
-    env_var = os.environ.get("CESAL_CLOUD_PYTHON")
-    if env_var:
-        return env_var
-    cloud_py = Path.home() / "miniconda3" / "envs" / "cesal-cloud" / "bin" / "python"
-    if cloud_py.exists():
-        return str(cloud_py)
-    return sys.executable
-
-
-def _point_adjust(gt: np.ndarray, pred: np.ndarray) -> np.ndarray:
-    """Fill entire GT anomaly segments once any event in the segment is detected."""
-    gt   = gt.astype(int)
-    pred = pred.astype(int).copy()
-    anomaly_state = False
-    for i in range(len(gt)):
-        if gt[i] == 1 and pred[i] == 1 and not anomaly_state:
-            anomaly_state = True
-            for j in range(i, 0, -1):
-                if gt[j] == 0:
-                    break
-                else:
-                    if pred[j] == 0:
-                        pred[j] = 1
-            for j in range(i, len(gt)):
-                if gt[j] == 0:
-                    break
-                else:
-                    if pred[j] == 0:
-                        pred[j] = 1
-        elif gt[i] == 0:
-            anomaly_state = False
-        if anomaly_state:
-            pred[i] = 1
-    return pred
+    return os.environ.get("CESAL_CLOUD_PYTHON") or conda_env_python("cesal-cloud") or sys.executable
 
 
 def _load_edge_result(cfg: dict, source_dir: str) -> lad_qbat_edge.EdgeResult:
     """Rebuild an EdgeResult from a previous run's arrays. The edge scan (the costliest
-    stage) does not depend on the routing ratio; only the test windows are re-read,
-    since the routed feature vectors are cut from them."""
+    stage) does not depend on the routing ratio; only the test inputs are re-built,
+    since the routed blocks are cut from them."""
     import yaml as _yaml
 
     energy = np.load(os.path.join(source_dir, 'energy_matrix.npy'))
     preds  = np.load(os.path.join(source_dir, 'edge_preds_raw.npy'))
     gt     = np.load(os.path.join(source_dir, 'ground_truth.npy'))
 
-    thresh_path = cfg.get('threshold_output',
-                          str(Path('outputs') / cfg['dataset'].lower() / 'thresholds_edge.yaml'))
+    thresh_path = cfg['threshold_output']
     stored = {e['name']: float(e['threshold'])
               for e in (_yaml.safe_load(open(thresh_path)) or {}).get('models', [])}
     thresholds = np.array([stored[m['name']] for m in cfg.get('edge_models', [])
                            if m['name'] in stored], dtype=float)
 
-    loader = get_loader_segment(
-        [cfg.get('num_epochs', 3), cfg.get('k', 3),
-         cfg.get('e_layer_num', 3), cfg['batch_size']],
-        cfg['data_path'], batch_size=cfg['batch_size'], win_size=cfg['win_size'],
-        step=cfg['win_size'], mode='test', dataset=cfg['dataset'],
-    )
+    loader = get_loader_segment(cfg, 'test')
     windows = np.concatenate([x.numpy() for x, _ in loader], axis=0)
-    if cfg.get('test_window_indices') is not None:
-        labels = loader.dataset.test_labels[:len(windows) * cfg['win_size']]
-        windows, _ = lad_qbat_edge.select_test_windows(windows, labels, cfg['test_window_indices'])
+    real_mask = loader.dataset.window_targets >= 0
+    groups = getattr(getattr(loader, 'dataset', None), 'input_groups', None)
+    groups = np.asarray(groups) if split_blocks(groups) else None
 
     return lad_qbat_edge.EdgeResult(
         predictions=preds, ground_truth=gt, energy_matrix=energy,
         train_energy_matrix=energy, thresholds=thresholds, test_windows=windows,
+        real_mask=real_mask, input_groups=groups,
     )
 
 
@@ -138,7 +112,7 @@ def run_inference(
         cfg['routing_distance'] = distance
     if output_dir is not None:
         cfg['output_dir'] = output_dir
-    out_base = cfg.get('output_dir', str(Path('outputs') / dataset.lower()))
+    out_base = cfg['output_dir']
     mkdir(out_base)
 
     # The cloud stage runs as a subprocess and reads the config itself, so the
@@ -155,8 +129,7 @@ def run_inference(
         rep.skip("edge", f"Reusing the edge scan already computed in {reuse_edge_from} "
                          f"— it does not depend on the routing ratio.")
         result = _load_edge_result(cfg, reuse_edge_from)
-        for name in ('edge_preds.npy', 'edge_preds_raw.npy', 'ground_truth.npy',
-                     'energy_matrix.npy'):
+        for name in ('edge_preds_raw.npy', 'ground_truth.npy', 'energy_matrix.npy'):
             src = os.path.join(reuse_edge_from, name)
             if os.path.exists(src) and os.path.abspath(reuse_edge_from) != os.path.abspath(out_base):
                 shutil.copyfile(src, os.path.join(out_base, name))
@@ -165,29 +138,27 @@ def run_inference(
             st.detail("config", inference_config_path)
             result = lad_qbat_edge.run(cfg)
 
-            edge_preds_adj = _point_adjust(result.ground_truth, result.predictions)
-            np.save(os.path.join(out_base, 'edge_preds.npy'),     edge_preds_adj)
+            # One decision per block: no detection spreads across blocks.
             np.save(os.path.join(out_base, 'edge_preds_raw.npy'), result.predictions)
             np.save(os.path.join(out_base, 'ground_truth.npy'),   result.ground_truth)
             np.save(os.path.join(out_base, 'energy_matrix.npy'),  result.energy_matrix)
-            evaluate(result.ground_truth, edge_preds_adj, prefix="Edge")
+            evaluate(result.ground_truth, result.predictions, prefix="Edge")
 
     # ── Step 2: Mahalanobis routing ───────────────────────────────────────
     tolerance     = cfg.get('routing_tolerance', 0.1)
     distance_type = cfg.get('routing_distance', 'ma')
-    win_size      = cfg.get('win_size', 100)
     routed_indices: list = []
 
     with rep.step("route") as st:
         st.detail("distance", "Mahalanobis" if distance_type == "ma" else "Euclidean")
-        st.detail("tolerance", f"{tolerance * 100:.0f}% of events")
+        st.detail("tolerance", f"{tolerance * 100:.0f}% of blocks")
 
-        # Routing on per-line energy scores → routed_indices are line indices.
+        # Routing on the blocks' score vectors → routed_indices are block indices.
         if result.energy_matrix.shape[1] >= 2:
             try:
-                st.phase("estimating the energy covariance from the edge energy scores")
+                st.phase("estimating the score covariance from the edge block scores")
                 _, inv_cov = compute_inv_cov(result.train_energy_matrix)
-                st.phase("computing each event-score vector's distance from the thresholds")
+                st.phase("computing each block-score vector's distance from the thresholds")
                 routed_indices = select_indices_by_distance(
                     test_scores=result.energy_matrix,
                     thresholds=result.thresholds,
@@ -205,24 +176,33 @@ def run_inference(
             n_route = max(1, int(len(margin) * tolerance))
             routed_indices = sorted(np.argsort(margin)[-n_route:].tolist())
 
-        st.phase("collecting routed event vectors for cloud verification")
+        st.phase("collecting the routed blocks for cloud verification")
         np.save(
             os.path.join(out_base, 'routed_indices.npy'),
             np.array(routed_indices, dtype=int),
         )
 
-        # Feature vectors of the routed lines; cloud_runner packs them into complete
-        # windows (an incomplete tail keeps its edge verdicts).
+        # routed_indices are blocks, sent whole with their real-event masks; the cloud's block
+        # verdict replaces the edge's. A block cut into several inputs (block_chunk) sends all
+        # of them, and routed_groups.npy maps each input to its routed block.
         if routed_indices:
-            routed_lines = np.array([
-                result.test_windows[i // win_size][i % win_size]
-                for i in routed_indices
-            ], dtype=np.float32)
-            np.save(os.path.join(out_base, 'routed_lines.npy'), routed_lines)
+            inputs = np.asarray(routed_indices)
+            if result.input_groups is not None:
+                rank = np.full(int(result.input_groups[-1]) + 1, -1)
+                rank[inputs] = np.arange(len(inputs))
+                inputs = np.where(rank[result.input_groups] >= 0)[0]
+                np.save(os.path.join(out_base, 'routed_groups.npy'), rank[result.input_groups[inputs]])
+            else:
+                stale = os.path.join(out_base, 'routed_groups.npy')
+                if os.path.exists(stale):
+                    os.remove(stale)
+            np.save(os.path.join(out_base, 'routed_windows.npy'),
+                    result.test_windows[inputs].astype(np.float32))
+            np.save(os.path.join(out_base, 'routed_masks.npy'), result.real_mask[inputs])
 
         n_total = len(result.predictions)
         st.outcome(**{
-            "events considered": n_total,
+            "blocks considered": n_total,
             "routed to cloud": f"{len(routed_indices):,} "
                                f"({len(routed_indices) / max(n_total, 1) * 100:.1f}%)",
             "kept at edge": n_total - len(routed_indices),
@@ -230,8 +210,8 @@ def run_inference(
 
     # ── Steps 3+4: Cloud BAT inference + hybrid merge ──────────────────────
 
-    # The dashboard's two-env script sets CESAL_STEP_HANDOFF and runs cloud_runner.py
-    # itself: hand the steps over instead of reporting 3-4 as skipped.
+    # A caller that sets CESAL_STEP_HANDOFF runs cloud_runner.py itself: hand the steps
+    # over instead of reporting 3-4 as skipped.
     external_handoff = os.environ.get("CESAL_STEP_HANDOFF")
 
     cloud_cfg = cfg.get('cloud')
@@ -248,7 +228,7 @@ def run_inference(
         return
 
     if not routed_indices:
-        reason = "No events were routed to the cloud, so there is nothing to re-check."
+        reason = "No blocks were routed to the cloud, so there is nothing to re-check."
         rep.skip("cloud", reason)
         rep.skip("hybrid", reason)
         rep.finish(outputs=out_base)
@@ -292,7 +272,7 @@ if __name__ == '__main__':
         help='Path to inference YAML config.',
     )
     parser.add_argument('--ratio', type=float, default=None,
-                        help="Fraction of events escalated to the cloud (the paper's "
+                        help="Fraction of blocks escalated to the cloud (the paper's "
                              "routing ratio); overrides routing_tolerance in the config.")
     parser.add_argument('--distance', choices=['ma', 'eu'], default=None,
                         help='Routing distance; overrides routing_distance in the config.')

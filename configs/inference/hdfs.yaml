@@ -1,27 +1,39 @@
-dataset: "HDFS"
-win_size: 50
-demo_max_windows: 300
-data_seq_len: 10
-input_c: 10
-batch_size: 64
-data_path: "data/HDFS"
-output_dir: "outputs/hdfs"
-threshold_output: "outputs/hdfs/thresholds_edge.yaml"
+# HDFS collaborative LAD (edge Q-BAT + cloud BAT), master seed of configs/training/hdfs.yaml. Reported
+# rows: BAT, and Q-BAT / hybrid of the deployed trio below (report_trios: deployed).
+seeds: [44]
 
+dataset: "HDFS"
+data_path: "data/HDFS"
+win_size: 50
+block_chunk: 20
+data_seq_len: 10
+input_c: 46
+event_mapping: "shared_unseen_first"
+count_features: true
+batch_size: 64
+output_dir: "outputs/hdfs/s{seed}/detect"
+threshold_output: "outputs/hdfs/s{seed}/thresholds_edge.yaml"
+
+# Hybrid: the 10% of blocks whose edge score vectors lie closest to the threshold vector (Mahalanobis
+# distance) are verified by the cloud BAT.
 routing_tolerance: 0.1
 routing_distance: "ma"
 
+# What the summary reports as Q-BAT and hybrid: 'all' = mean over every trio, 'deployed' = the trio below.
+report_trios: deployed
+
+# Deployed Q-BAT trio; each learner keeps its BAT threshold.
 edge_models:
-  - name: "qbat_e10_k3_l3_b32"
-    checkpoint: "checkpoints/qbat/hdfs/HDFS_e10_k3_l3_b32.pte"
-  - name: "qbat_e6_k3_l6_b32"
-    checkpoint: "checkpoints/qbat/hdfs/HDFS_e6_k3_l6_b32.pte"
+  - name: "qbat_e6_k3_l3_b32"
+    checkpoint: "checkpoints/qbat/hdfs/s{seed}/HDFS_e6_k3_l3_b32.pte"
+  - name: "qbat_e10_k3_l6_b64"
+    checkpoint: "checkpoints/qbat/hdfs/s{seed}/HDFS_e10_k3_l6_b64.pte"
   - name: "qbat_e6_k4_l8_b64"
-    checkpoint: "checkpoints/qbat/hdfs/HDFS_e6_k4_l8_b64.pte"
+    checkpoint: "checkpoints/qbat/hdfs/s{seed}/HDFS_e6_k4_l8_b64.pte"
 
 cloud:
-  model_save_path: "checkpoints/bat/hdfs"
-  thresholds_yaml: "outputs/hdfs/thresholds_cloud.yaml"
+  model_save_path: "checkpoints/bat/hdfs/s{seed}"
+  thresholds_yaml: "outputs/hdfs/s{seed}/thresholds_cloud.yaml"
   voting: "majority"
   num_epochs: [3, 6, 10]
   k: [3, 4, 5]

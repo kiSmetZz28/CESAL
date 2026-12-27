@@ -1,8 +1,12 @@
 """Tests for the routing-ratio sweep (cesal_inference_pipeline/sweep.py)."""
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from cesal_inference_pipeline import sweep as sw
+
+CONFIG = str(Path(__file__).resolve().parents[2] / "configs/inference/os.yaml")
 
 
 def _write_run(tmp_path, name, gt, hybrid, routed):
@@ -47,14 +51,14 @@ def test_scores_tolerates_a_missing_routed_index_file(tmp_path):
 
 @pytest.mark.parametrize("bad", ["0", "-0.1", "1.5", "2"])
 def test_ratios_outside_zero_to_one_are_rejected(monkeypatch, bad):
-    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", bad])
+    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", bad, "--config", CONFIG])
     with pytest.raises(SystemExit):
         sw.main()
 
 
 def test_ratio_list_is_parsed(monkeypatch):
     seen = {}
-    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", "0.05, 0.1 ,0.25"])
+    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", "0.05, 0.1 ,0.25", "--config", CONFIG])
     def finished(cfg, ratios):
         seen.update(ratios=ratios)
         return True
@@ -64,14 +68,14 @@ def test_ratio_list_is_parsed(monkeypatch):
 
 
 def test_empty_ratio_list_is_rejected(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", " , "])
+    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", " , ", "--config", CONFIG])
     with pytest.raises(SystemExit) as exc:
         sw.main()
     assert exc.value.code == 2
 
 
 def test_incomplete_sweep_exits_nonzero(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", "0.1"])
+    monkeypatch.setattr("sys.argv", ["sweep", "--ratios", "0.1", "--config", CONFIG])
     monkeypatch.setattr(sw, "sweep", lambda *args: False)
     with pytest.raises(SystemExit) as exc:
         sw.main()
@@ -94,7 +98,7 @@ def test_failed_ratio_excludes_old_scores_and_continues(tmp_path, monkeypatch, f
         out = Path(output_dir)
         out.mkdir(exist_ok=True)
         # Edge scan finishes even when the subsequent cloud verification fails.
-        for name in ('edge_preds.npy', 'edge_preds_raw.npy', 'ground_truth.npy'):
+        for name in ('edge_preds_raw.npy', 'ground_truth.npy'):
             np.save(out / name, [0, 1, 1, 0])
         np.save(out / 'energy_matrix.npy', np.ones((4, 3)))
         np.save(out / 'routed_indices.npy', [1])
@@ -124,7 +128,7 @@ def test_failed_partial_edge_scan_is_not_reused(tmp_path, monkeypatch):
         calls.append(reuse_edge_from)
         out = Path(output_dir)
         out.mkdir(exist_ok=True)
-        np.save(out / 'edge_preds.npy', [0, 1, 1, 0])
+        np.save(out / 'edge_preds_raw.npy', [0, 1, 1, 0])
         raise RuntimeError('edge scan incomplete')
 
     monkeypatch.setattr(sw, 'run_inference', run)

@@ -31,27 +31,22 @@ htmlcov/
 *.log
 logs/
 
-# Runtime outputs (checkpoints and outputs are deployment artifacts)
+# Runtime outputs (checkpoints and outputs are produced by the pipeline)
 checkpoints/
 outputs/*
-# Exception: pre-computed thresholds are small and allow users to skip eval
+# Exception: paper Table 7 reference metrics for the LLM incident classifier
 !outputs/*/
 outputs/*/*
-!outputs/*/thresholds_cloud.yaml
-!outputs/*/thresholds_edge.yaml
-# Exception: paper Table 7 reference metrics for the LLM incident classifier
 !outputs/*/llm/
 outputs/*/llm/*
 !outputs/*/llm/table7_reference_metrics.csv
 
-# SQLite database (rebuilt at runtime, too large for GitHub)
-*.db
+# Loghub raw logs and the data built from them (`python run.py data os|hdfs`);
+# only the HDFS open-set classification data is tracked
+data/OpenStack/
+data/HDFS/*
+!data/HDFS/open_set/
 
-# Large video files (over GitHub's 100 MB limit)
-*.mp4
-*.mov
-
-# ExecuTorch source + build tree (~1.4 GB, downloaded via tools/download_data.py)
+# ExecuTorch source + build tree (installed by tools/setup_executorch.py)
 cesal_inference_pipeline/executorch/
 cesal_inference_pipeline/executorch.zip
-dashboard/*.bak

@@ -1,7 +1,6 @@
 """Fetch and install the pre-built ExecuTorch 0.5.0 runtime.
 
-The edge stage runs Q-BAT `.pte` models through it, so `run.py download`/`infer` need it
-even without the dashboard; `launch_dashboard.py` imports it from here too.
+The edge stage runs the Q-BAT `.pte` models through it (`run.py convert`/`infer`/`all`).
 
 Usage (from project root):
   python tools/setup_executorch.py
@@ -22,6 +21,19 @@ EXECUTORCH_GDRIVE = "1YyFOhLxOYOJJCxN6yxTEyMKSHhgaLWuh"  # ExecuTorch 0.5.0 pre-
 def executorch_present() -> bool:
     """True when the pre-built C++ executor_runner is installed."""
     return EXECUTOR_RUNNER.is_file()
+
+
+def runner_has_input_c() -> bool:
+    """True when the installed executor_runner takes --input_c (features per position: 10 for
+    OpenStack, 46 for HDFS). Runners without it read 10 features only."""
+    return EXECUTOR_RUNNER.is_file() and b"--input_c" in EXECUTOR_RUNNER.read_bytes()
+
+
+def _warn_if_outdated(prefix: str = "") -> None:
+    if not runner_has_input_c():
+        print(f"{prefix}WARNING: this executor_runner has no --input_c option, so it runs only "
+              "10-feature (OpenStack) models. Delete cesal_inference_pipeline/executorch and rerun "
+              "python tools/setup_executorch.py to install the current runtime.")
 
 
 def ensure_gdown() -> None:
@@ -83,6 +95,7 @@ def setup_executorch(prefix: str = "") -> bool:
     reinstall (e.g. in a read-only container)."""
     if executorch_present():
         print(f"{prefix}ExecuTorch runtime already installed — no setup needed.")
+        _warn_if_outdated(prefix)
         return True
 
     bindings_ok = False
@@ -92,17 +105,17 @@ def setup_executorch(prefix: str = "") -> bool:
     except ImportError:
         pass
 
+    print(f"{prefix}Downloading the ExecuTorch 0.5.0 runtime from Google Drive …")
+    ensure_gdown()
+    zip_path = ROOT / "cesal_inference_pipeline" / "executorch.zip"
+    if not gdrive_download(EXECUTORCH_GDRIVE, zip_path):
+        print("  WARNING: ExecuTorch download failed — edge inference unavailable.")
+        return False
+    extract_zip(zip_path, ROOT / "cesal_inference_pipeline")
     if not executorch_present():
-        print(f"{prefix}Downloading ExecuTorch 0.5.0 (~1.4 GB) from Google Drive …")
-        ensure_gdown()
-        zip_path = ROOT / "cesal_inference_pipeline" / "executorch.zip"
-        if not gdrive_download(EXECUTORCH_GDRIVE, zip_path):
-            print("  WARNING: ExecuTorch download failed — edge inference unavailable.")
-            return False
-        extract_zip(zip_path, ROOT / "cesal_inference_pipeline")
-        if not executorch_present():
-            print("  WARNING: executor_runner not found after extraction.")
-            return False
+        print("  WARNING: executor_runner not found after extraction.")
+        return False
+    _warn_if_outdated("  ")
 
     if not bindings_ok:
         install_python_bindings()

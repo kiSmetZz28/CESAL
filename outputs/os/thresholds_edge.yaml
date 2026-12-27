@@ -1,7 +1,0 @@
-models:
-- name: qbat_e10_k5_l6_b96
-  threshold: 0.2879125527423254
-- name: qbat_e3_k5_l3_b32
-  threshold: 0.9853735692230778
-- name: qbat_e6_k1_l6_b96
-  threshold: 0.22199287880090768

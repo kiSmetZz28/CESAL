@@ -4,7 +4,6 @@ from itertools import product
 from pathlib import Path
 
 import numpy as np
-from torch.backends import cudnn
 
 from cesal_core.utils import steps
 from cesal_core.utils.config import load_config, setup_logging
@@ -17,26 +16,20 @@ from cesal_core.utils.reproducibility import environment, model_seed, seed_train
 
 
 _ABOUT = """
-Measure the detection performance of the trained BAT ensemble, per learner and
-as a whole.
+Measure the detection performance of the trained BAT ensemble.
 
-Every learner is scored on the test logs to calibrate its threshold, then all
-of them vote. Only the ensemble result is reported: it is what the paper
-claims, and per-learner figures are inflated by point adjustment.
+Every learner scores the test blocks and fits its own EM-GMM threshold, then all
+of them vote. Only the ensemble result is reported: it is what the paper claims.
 """
 
 
 def _single_model_pred(config: argparse.Namespace) -> tuple:
-    if getattr(config, 'seed', None) is not None:
-        seed_training(model_seed(config.seed, config.dataset,
-            (config.num_epochs, config.k, config.e_layer_num, config.batch_size)))
-    else:
-        cudnn.benchmark = True
+    seed_training(model_seed(config.seed, config.dataset,
+        (config.num_epochs, config.k, config.e_layer_num, config.batch_size)))
     mkdir(config.model_save_path)
     solver = Solver(vars(config))
     pred, gt = solver.singlemodelpred()
-    # Per-model scores are intermediate: they are ranked below and summarised,
-    # so they neither print nor enter the run summary.
+    # Per-learner F1 goes to bat_evaluation.json only: it is neither printed nor in the run summary.
     scores = evaluate(gt, pred, register=False, level=logging.DEBUG)
     return pred, gt, scores.f_score
 
@@ -44,7 +37,6 @@ def _single_model_pred(config: argparse.Namespace) -> tuple:
 def run_bat_ensemble(
     config_path: str,
     voting_method: str = 'majority',
-    log_intermediate: bool = True,
     model_f1: dict = None,
 ) -> tuple:
     """Run the BAT ensemble and return (predictions, ground_truth).
@@ -90,21 +82,20 @@ def run_bat_ensemble(
             model_records.append((f_score, values, pred.reshape(-1, 1)))
             st.tick("learners")
 
-        # Per-learner F1 goes to bat_evaluation.json (the Q-BAT filter needs it) but is not
-        # reported: point adjustment makes any learner that hits a segment look near-perfect.
+        # Per-learner F1 goes to bat_evaluation.json but is not reported: the BAT vote is.
         n_thresh = st._counters.get("thresholds written", {}).get("done", 0)
         st.outcome(**{
             "learners scored": len(model_records),
             "thresholds rewritten": n_thresh,
         })
         if n_thresh:
-            # Scoring recalibrates every model's threshold and overwrites the
-            # bundled file in place, which changes what `run.py infer` will do.
+            # Scoring refits every learner's threshold and rewrites threshold_output,
+            # which `run.py infer` reads.
             st.warn(f"{n_thresh} calibration thresholds were recomputed in "
                     f"{base_config.get('threshold_output', 'the default threshold file')}; "
                     "use them with the evaluated checkpoints.")
 
-    # ── Step 2: combine them, adding one model at a time ──────────────────
+    # ── Step 2: the vote over all learners ───────────────────────────────
     methods = ['majority', 'at least one', 'consensus'] if voting_method == 'all' else [voting_method]
     n = len(model_records)
     scores = {}
@@ -181,19 +172,23 @@ def main() -> int:
     args, _ = parser.parse_known_args()
 
     model_f1 = {} if args.report else None
-    predictions, labels = run_bat_ensemble(args.config, voting_method=args.voting,
-                                           log_intermediate=True, model_f1=model_f1)
+    predictions, labels = run_bat_ensemble(args.config, voting_method=args.voting, model_f1=model_f1)
     if not args.report:
         return 0
     if args.voting == 'all':
         predictions = predictions['majority']
     measured = evaluate(labels, predictions, register=False, level=logging.DEBUG)
     config = load_config(args.config)
+    pred, true = np.asarray(predictions).reshape(-1).astype(int), np.asarray(labels).reshape(-1).astype(int)
     write_json(report_path(config), dict(
         seed=config.get('seed'), dataset=config['dataset'], voting=args.voting,
         scores=dict(accuracy=measured.accuracy, precision=measured.precision,
-                    recall=measured.recall, f1=measured.f_score),
-        model_f1=model_f1, evaluation_data='Full bundled test set',
+                    recall=measured.recall, f1=measured.f_score,
+                    fp=int(((pred == 1) & (true == 0)).sum()), fn=int(((pred == 0) & (true == 1)).sum()),
+                    scored=int(len(true)), abnormal=int(true.sum())),
+        model_f1=model_f1, evaluation_data='Every test block',
+        scoring_unit=('blocks: one decision per block per learner (block score = its highest event energy, '
+                      'against the learner\'s EM-GMM threshold), majority vote over learners'),
         environment=environment(), artifact_sha256=signature(args.config)))
     print(f'BAT evaluation report: {report_path(config)}', flush=True)
     return 0

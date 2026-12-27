@@ -1,4 +1,4 @@
-"""Explicit RNG control and provenance for new training/export runs."""
+"""Explicit RNG control and provenance records for training and export runs."""
 import hashlib
 import importlib.metadata
 import json

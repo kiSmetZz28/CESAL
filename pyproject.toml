@@ -18,20 +18,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dashboard = [
-    "fastapi>=0.100",
-    "uvicorn[standard]>=0.20",
-]
 dev = [
     "pytest>=7.0",
 ]
 
-[project.scripts]
-cesal-download = "tools.download_checkpoints:main"
-
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["cesal_core*", "training_pipeline*", "cesal_inference_pipeline*", "incident_response*", "quantization*", "tools*", "dashboard*"]
+include = ["cesal_core*", "training_pipeline*", "cesal_inference_pipeline*", "incident_response*", "quantization*", "tools*"]
 
-[tool.setuptools.package-data]
-tools = ["bat_archives.json"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]

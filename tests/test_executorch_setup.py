@@ -7,7 +7,7 @@ from tools import setup_executorch as setup
 
 def test_existing_runner_without_bindings_needs_no_writes(tmp_path, monkeypatch, capsys):
     runner = tmp_path / "executor_runner"
-    runner.write_bytes(b"existing runtime")
+    runner.write_bytes(b"existing runtime --input_c")
     runner.chmod(0o555)
     monkeypatch.setattr(setup, "EXECUTOR_RUNNER", runner)
     monkeypatch.setitem(sys.modules, "executorch.runtime", None)
@@ -22,17 +22,28 @@ def test_existing_runner_without_bindings_needs_no_writes(tmp_path, monkeypatch,
 
     install.assert_not_called()
     download.assert_not_called()
-    assert runner.read_bytes() == b"existing runtime"
+    assert runner.read_bytes() == b"existing runtime --input_c"
     assert runner.stat().st_mtime_ns == before.st_mtime_ns
     output = capsys.readouterr().out
     assert "[1/4] ExecuTorch runtime already installed" in output
     assert "WARNING" not in output
 
 
+def test_runner_without_input_c_is_reported(tmp_path, monkeypatch, capsys):
+    runner = tmp_path / "executor_runner"
+    runner.write_bytes(b"runtime with 10 features per position only")
+    monkeypatch.setattr(setup, "EXECUTOR_RUNNER", runner)
+    monkeypatch.setitem(sys.modules, "executorch.runtime", None)
+
+    assert setup.setup_executorch()
+    assert not setup.runner_has_input_c()
+    assert "has no --input_c option" in capsys.readouterr().out
+
+
 def test_fresh_runtime_keeps_binding_install_attempt(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "ROOT", tmp_path)
     monkeypatch.setitem(sys.modules, "executorch.runtime", None)
-    monkeypatch.setattr(setup, "executorch_present", Mock(side_effect=[False, False, True]))
+    monkeypatch.setattr(setup, "executorch_present", Mock(side_effect=[False, True]))
     monkeypatch.setattr(setup, "ensure_gdown", Mock())
     monkeypatch.setattr(setup, "gdrive_download", Mock(return_value=True))
     extract = Mock()

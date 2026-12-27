@@ -15,46 +15,43 @@ from .embed import DataEmbedding, TokenEmbedding
 
 # EM-GMM automated thresholding
 GMM_RANDOM_STATE = 42
-# The fitted mixture can depend on the BLAS/OpenMP thread count (HDFS's ~11M energies),
-# so it is fitted on one thread: the released thresholds were, and the result is then
-# the same on any machine.
+# The fitted mixture can depend on the BLAS/OpenMP thread count, so it is fitted on one
+# thread: the result is then the same on any machine.
 GMM_THREADS = 1
+# The number of components is chosen by BIC over these counts.
+GMM_BIC_COMPONENTS = tuple(range(2, 9))
 
 
-def fit_gmm(
+def fit_mixture(
     energy: np.ndarray,
-    n_components: int = 7,
-    covariance_type: str = 'tied',
+    covariance_type: str = 'full',
     max_iter: int = 100,
     init_params: str = 'k-means++',
     n_init: int = 10,
-) -> np.ndarray:
-    """Fit a Gaussian mixture with EM to energies of shape [N, 1]; return each one's component."""
+    components=GMM_BIC_COMPONENTS,
+):
+    """Fit Gaussian mixtures with EM to scores of shape [N, 1], one per component count in
+    ``components``, and return the one with the lowest BIC (sklearn's GaussianMixture.bic;
+    ties: fewer components)."""
     from sklearn.mixture import GaussianMixture
     from threadpoolctl import threadpool_limits
 
     with threadpool_limits(limits=GMM_THREADS):
-        gm = GaussianMixture(
-            n_components=n_components,
-            covariance_type=covariance_type,
-            max_iter=max_iter,
-            init_params=init_params,
-            n_init=n_init,
-            random_state=GMM_RANDOM_STATE,
-        ).fit(energy)
-        return gm.predict(energy)
-
-
-def cluster_percentages(labels: np.ndarray) -> List[Tuple[int, float]]:
-    """Share of the points (%) in each mixture component, largest first."""
-    unique, counts = np.unique(labels, return_counts=True)
-    total = len(labels)
-    label_pct = {label: (count / total) * 100 for label, count in zip(unique, counts)}
-    sorted_pct = sorted(label_pct.items(), key=lambda x: x[1], reverse=True)
-    logging.debug("Label counts: %s", dict(zip(unique, counts)))
-    for label, pct in sorted_pct:
-        logging.debug("  Label %d: %.6f%%", label, pct)
-    return sorted_pct
+        best = None
+        for n in components:
+            gm = GaussianMixture(
+                n_components=n,
+                covariance_type=covariance_type,
+                max_iter=max_iter,
+                init_params=init_params,
+                n_init=n_init,
+                random_state=GMM_RANDOM_STATE,
+            ).fit(energy)
+            bic = gm.bic(energy)
+            if best is None or bic < best[0]:
+                best = (bic, gm)
+        logging.debug("BIC chose %d components", best[1].n_components)
+        return best[1]
 
 
 class EncoderLayer(nn.Module):
@@ -142,21 +139,29 @@ class EMAT(nn.Module):
     @staticmethod
     def fit_threshold(
         energy: np.ndarray,
-        n_components: int = 7,
-        covariance_type: str = 'tied',
+        covariance_type: str = 'full',
         max_iter: int = 100,
         init_params: str = 'k-means++',
         n_init: int = 10,
+        majority: float = 0.5,
     ) -> Tuple[float, float, List[Tuple[int, float]]]:
-        """EM-GMM automated thresholding: fit a Gaussian mixture to the energies with EM,
-        take the largest component's share as the normal ratio (%), and set λ to the
-        energy at that percentile. Returns (λ, normal_ratio, every component's share).
-        An event is anomalous when its energy is strictly greater than λ.
+        """EM-GMM automated thresholding (paper Sec. 3.5.1): fit a Gaussian mixture to the
+        scores with EM (component count by BIC over GMM_BIC_COMPONENTS), order the components
+        by their means mu_1 <= ... <= mu_M, and accumulate the lowest-mean ones until their
+        mixture weights reach ``majority`` (tau). The normal ratio r (%) is that weight sum and
+        the threshold λ the r-th percentile of the scores. Returns (λ, r, every component's
+        (index, weight %) in mean order). A block is anomalous when its score is strictly
+        greater than λ.
         """
+        if not 0 < float(majority) <= 1:
+            raise ValueError(f"gmm_majority must be in (0, 1], not {majority!r}")
         energy = np.asarray(energy)
-        labels = fit_gmm(energy.reshape(-1, 1), n_components, covariance_type,
-                         max_iter, init_params, n_init)
-        cluster_pcts = cluster_percentages(labels)
-        normal_ratio = cluster_pcts[0][1]
-        threshold = float(np.percentile(energy, normal_ratio))
+        gm = fit_mixture(energy.reshape(-1, 1), covariance_type, max_iter, init_params, n_init)
+        order = np.argsort(gm.means_.ravel())
+        weights = gm.weights_[order]
+        u = int(np.searchsorted(np.cumsum(weights), float(majority) - 1e-12)) + 1   # smallest u reaching tau
+        normal_ratio = float(np.sum(weights[:u])) * 100
+        cluster_pcts = [(int(k), float(w) * 100) for k, w in zip(order, weights)]
+        logging.debug("Components by mean (weight %%): %s; normal = the lowest %d", cluster_pcts, u)
+        threshold = float(np.percentile(energy, min(normal_ratio, 100.0)))
         return threshold, normal_ratio, cluster_pcts

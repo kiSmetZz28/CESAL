@@ -7,10 +7,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GROUPS = {
-    'Quantized edge model scoring': ('test_qbat_selection',),
-    'Seeded training and run isolation': ('test_reproducible_training',),
-    'ExecuTorch runtime setup and reuse': ('test_executorch_setup',),
-    'Checkpoint download and archive integrity': ('test_checkpoint_downloads',),
+    'Settings, data builders and all-trio scoring': ('test_pipeline_settings',),
+    'Seeded training and threshold destinations': ('test_reproducible_training',),
+    'Raw-log and model downloads, ExecuTorch runtime setup': ('test_download_data', 'test_download_models',
+                                                              'test_executorch_setup'),
     'Detection energy and voting': ('test_energy', 'test_voting', 'test_predict'),
     'EM-GMM threshold calibration': ('test_threshold',),
     'Pipeline execution and failure handling': ('test_pipeline_failures', 'test_sweep'),
@@ -56,7 +56,8 @@ def main():
         print('Setup checks did not complete successfully. Review the diagnostics above.')
         return result.returncode or 1
     print('Core software checks completed successfully.')
-    print('Next: python run.py smoke os — verify real edge and cloud model execution.')
+    print('Next: python run.py data os, then python run.py all os; once seed 59 is trained and evaluated,')
+    print('python run.py smoke verifies real edge and cloud model execution on a small input.')
     print('LLM classification is checked separately with python run.py classify <model>.')
     return 0
 

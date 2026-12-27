@@ -11,7 +11,7 @@ from training_pipeline import train
 @pytest.fixture
 def config(tmp_path):
     cfg = {
-        'dataset': 'Openstack', 'mode': 'train', 'win_size': 100, 'input_c': 10,
+        'dataset': 'Openstack', 'seed': 59, 'mode': 'train', 'win_size': 440, 'input_c': 10,
         'model_save_path': str(tmp_path / 'bat'),
         'num_epochs': [3, 6], 'k': [1], 'e_layer_num': [3], 'batch_size': [32],
     }
@@ -75,3 +75,34 @@ def test_conversion_exit_status_and_kept_exports(config, monkeypatch, failed, mi
     assert visited == sorted({3, 6} - missing)
     for epoch in {3, 6} - missing - failed:
         assert (target / f'Openstack_e{epoch}_k1_l3_b32.pte').read_bytes() == b'successful export'
+
+
+@pytest.mark.parametrize('exported', [{3}, {3, 6}])
+def test_conversion_keeps_earlier_exports(config, monkeypatch, exported):
+    pytest.importorskip('executorch.exir')
+    pytest.importorskip('torchao.quantization')
+    from quantization import qbat_export
+
+    path, cfg = config
+    source = Path(cfg['model_save_path'])
+    source.mkdir()
+    target = source.parent / 'qbat'
+    target.mkdir()
+    for epoch in (3, 6):
+        (source / f'Openstack_e{epoch}_k1_l3_b32_checkpoint.pth').write_bytes(b'source checkpoint')
+    for epoch in exported:
+        (target / f'Openstack_e{epoch}_k1_l3_b32.pte').write_bytes(b'earlier export')
+    visited = []
+
+    def convert(src, dst, *args):
+        visited.append(int(Path(src).name.split('_')[1][1:]))
+        Path(dst).write_bytes(b'new export')
+
+    monkeypatch.setattr(qbat_export, 'convert_one', convert)
+    monkeypatch.setattr('sys.argv', ['convert', '--config', str(path), '--all', '--output_dir', str(target)])
+    with pytest.raises(SystemExit) as exc:
+        qbat_export.main()
+    assert exc.value.code == 0
+    assert visited == sorted({3, 6} - exported)
+    for epoch in exported:
+        assert (target / f'Openstack_e{epoch}_k1_l3_b32.pte').read_bytes() == b'earlier export'

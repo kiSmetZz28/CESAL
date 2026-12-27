@@ -1,4 +1,4 @@
-"""BAT cloud ensemble inference on routed windows."""
+"""BAT cloud ensemble inference on the routed blocks."""
 import concurrent.futures
 import logging
 import os
@@ -11,7 +11,7 @@ import yaml
 
 from cesal_core.models.EMAT import EMAT
 from cesal_core.utils import steps
-from cesal_core.utils.energy import compute_energy_batch
+from cesal_core.utils.energy import block_scores, compute_energy_batch, energy_temperature, group_max
 from cesal_core.utils.voting import ensemble_method
 
 
@@ -38,10 +38,14 @@ def _run_one_bat(
     thresholds: dict,
     x: torch.Tensor,
     device: torch.device,
-    infer_batch_size: int = 64,
+    infer_batch_size: int,
+    real_mask: np.ndarray,
+    groups: Optional[np.ndarray] = None,
 ) -> Optional[np.ndarray]:
-    """Score the routed windows with one BAT checkpoint in mini-batches: binary
-    predictions [N_windows * win_size, 1], or None if its checkpoint or threshold is missing."""
+    """Score the routed inputs with one BAT checkpoint in mini-batches: one binary prediction
+    per routed block [N_blocks, 1] (its highest energy over the real events, real_mask
+    [N_inputs, win_size], against the threshold; over its inputs when a block spans several),
+    or None if its checkpoint or threshold is missing."""
     num_epochs, k_val, e_layer_num, batch_size = combo
     fileparam  = f"e{num_epochs}_k{k_val}_l{e_layer_num}_b{batch_size}"
     model_name = f"{dataset}_{fileparam}"
@@ -55,8 +59,8 @@ def _run_one_bat(
         return None
 
     model = EMAT(win_size=win_size, enc_in=input_c, c_out=output_c, e_layers=e_layer_num)
-    # strict=False: old attn.py stores `distances` as a plain attribute; presence in
-    # the checkpoint varies across versions but is always re-computed in __init__.
+    # strict=False: attn.py's `distances` table is recomputed in __init__, whether or not the
+    # checkpoint stores it.
     model.load_state_dict(torch.load(ckpt, map_location=device, weights_only=True), strict=False)
     model.to(device).eval()
 
@@ -65,9 +69,13 @@ def _run_one_bat(
     with torch.no_grad():
         for start in range(0, n, infer_batch_size):
             energy_parts.append(
-                compute_energy_batch(model, x[start:start + infer_batch_size], win_size)
+                compute_energy_batch(model, x[start:start + infer_batch_size], win_size,
+                                     temperature=energy_temperature(e_layer_num))
             )
     energy = np.concatenate(energy_parts)
+    energy = block_scores(energy.reshape(real_mask.shape), real_mask)
+    if groups is not None:
+        energy = group_max(energy, groups)   # a block cut into several inputs: its highest input
 
     del model
 
@@ -80,14 +88,16 @@ def _run_one_bat(
     return preds.reshape(-1, 1)
 
 
-def run(windows: np.ndarray, config: dict) -> np.ndarray:
-    """Run all BAT checkpoints on windows [N_windows, win_size, features] (routed event
-    vectors packed into complete windows) and return 1-D ensemble predictions.
-    ``config`` is the inference config's cloud section. Models run sequentially on
-    CUDA (one device stream) and in a small thread pool on CPU.
+def run(windows: np.ndarray, config: dict, real_mask: np.ndarray,
+        groups: Optional[np.ndarray] = None) -> np.ndarray:
+    """Run all BAT checkpoints on the routed inputs [N_inputs, win_size, features] (real_mask
+    [N_inputs, win_size]; groups: each input's routed block when a block spans several inputs)
+    and return one ensemble prediction per routed block. ``config`` is the inference config's
+    cloud section. Models run sequentially on CUDA (one device stream) and in a small thread
+    pool on CPU.
     """
     if len(windows) == 0:
-        raise ValueError("No routed windows to process.")
+        raise ValueError("No routed blocks to process.")
 
     if config.get('seed') is not None:
         from cesal_core.utils.reproducibility import seed_training
@@ -123,17 +133,17 @@ def run(windows: np.ndarray, config: dict) -> np.ndarray:
     search_keys  = ['num_epochs', 'k', 'e_layer_num', 'batch_size']
     combinations = list(product(*[config[k] for k in search_keys]))
 
-    step.detail("windows to verify", len(windows))
+    step.detail("inputs to verify", len(windows))
     step.detail("BAT checkpoints", len(combinations))
     step.detail("device", f"{device} ({max_workers} worker(s))")
     step.detail("voting", voting)
     step.expect("learners", len(combinations))
 
     # Transfer input to device once — shared read-only across all models.
-    step.phase(f"loading the routed windows onto {device}")
+    step.phase(f"loading the routed blocks onto {device}")
     x = torch.from_numpy(windows).float().to(device)
 
-    step.phase(f"re-scoring the escalated windows with {len(combinations)} BAT learners")
+    step.phase(f"re-scoring the escalated blocks with {len(combinations)} BAT learners")
 
     if max_workers == 1:
         # Sequential — no thread pool overhead, one model in VRAM at a time.
@@ -141,6 +151,7 @@ def run(windows: np.ndarray, config: dict) -> np.ndarray:
             _run_one_bat(
                 combo, dataset, win_size, input_c, output_c,
                 model_save_path, thresholds, x, device, infer_batch_size,
+                real_mask, groups,
             )
             for combo in combinations
         ]
@@ -151,6 +162,7 @@ def run(windows: np.ndarray, config: dict) -> np.ndarray:
                     _run_one_bat,
                     combo, dataset, win_size, input_c, output_c,
                     model_save_path, thresholds, x, device, infer_batch_size,
+                    real_mask, groups,
                 )
                 for combo in combinations
             ]
@@ -172,7 +184,7 @@ def run(windows: np.ndarray, config: dict) -> np.ndarray:
     n_flagged = int(verdict.sum())
     step.outcome(**{
         "learners voted": f"{len(all_preds)}/{len(combinations)}",
-        "events re-checked": len(verdict),
+        "blocks re-checked": len(verdict),
         "confirmed anomalous": f"{n_flagged:,} "
                                f"({n_flagged / max(len(verdict), 1) * 100:.2f}%)",
         "cleared as normal": len(verdict) - n_flagged,

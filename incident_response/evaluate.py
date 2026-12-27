@@ -237,8 +237,7 @@ def main() -> None:
     summary_rows, per_class_rows = [], []
 
     with rep.step("classify") as st:
-        # One tick per (model, sequence): the bar tracks the whole benchmark,
-        # which for four backbones over 4,124 sequences runs for hours.
+        # One tick per (model, sequence), so the bar tracks the whole benchmark.
         st.expect("sequences", len(model_names) * len(test_df))
 
         for model_name in model_names:

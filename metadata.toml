@@ -13,7 +13,7 @@
 
 badge = "r"
 artifact_url = "https://github.com/kiSmetZz28/CESAL"
-cd = "b" # Source code and bundled parsed datasets.
+cd = "b" # Source code, data builders for the public Loghub logs, and the HDFS open-set classification data.
 
 # Incomplete paper citation; add final authors/publication identifiers when available.
 citation = """
@@ -27,88 +27,81 @@ citation = """
 license_url = "https://github.com/kiSmetZz28/CESAL/blob/main/LICENSE"
 
 infrastructure_constraints = """
-The reported experiments were run on local Linux workstations. The artifact requires no author-hosted service, private account or specific provider: any x86-64 Linux machine meeting the requirements below can run it, using the supplied Dockerfile or installation script.
-The software checks and small detection experiment run on an x86-64 Linux CPU. Full evaluation timings assume an NVIDIA GPU for BAT scoring and LLM classification. Evaluators can use a compatible public research machine with the supplied Dockerfile or native installation script.
-Table 6's device measurements were taken on physical Raspberry Pi 3B+/4B/5 boards, so they fall outside the proposed evaluation scope. The claims below cover detection, classification and response, all of which run on the documented workstation.
+The artifact requires no author-hosted service, private account or specific provider. Any x86-64 Linux machine meeting the requirements below can run it, using the supplied installation script or Dockerfile.
+OpenStack runs on a workstation with an NVIDIA GPU and 32 GB RAM. HDFS training and BAT evaluation need more than 32 GB RAM (the released models were trained on V100 and GH200 GPU nodes); its edge scan runs on CPU.
+Table 6's device measurements were taken on physical Raspberry Pi 3B+/4B/5 boards, so they fall outside the proposed evaluation scope. The claims below cover detection, classification and response.
 """
 infrastructure_access = """
-No author-hosted service, private account or SSH access is required for the proposed experiments. Use the public repository on an evaluator-controlled machine; installation and Docker instructions are in README.md.
+No author-hosted service, private account or SSH access is required. Use the public repository on an evaluator-controlled machine; installation and Docker instructions are in README.md.
 """
 install_script = "https://github.com/kiSmetZz28/CESAL/blob/main/install.sh"
 
 use = """
-Research artifact containing source code, parsed HDFS/OpenStack splits, inference configurations, calibration thresholds, software checks and response workflows. Detectors are obtained in one of two ways, both writing to checkpoints/bat/<dataset> and checkpoints/qbat/<dataset> so that every later step is identical. Train them: python run.py train os builds the 81 BAT learners, python run.py eval os calibrates their thresholds, and python run.py convert os exports the quantized Q-BAT programs. Or download the published checkpoints the paper's numbers were measured on: python run.py download os, which also installs the ExecuTorch runtime with Q-BAT. Downloaded checkpoints ship with matching thresholds, so eval is only required after training. The Dockerfile and native installation script are included.
+Research artifact containing source code, data builders, configurations, software checks and response workflows. python run.py data os|hdfs downloads Loghub's raw-log archive (OpenStack.tar.gz, HDFS_v1.zip) from the CESAL Google Drive folder, checks it against the MD5 checksum of Loghub's Zenodo release (record 8196385), unpacks it into data/OpenStack/raw or data/HDFS/raw and builds the model inputs, one input per log block. OpenStack blocks are 180-second clock-aligned windows of all log lines; HDFS blocks are the lines of one HDFS block ID, with the first 80% of blocks in time order as the training period. python run.py download os|hdfs downloads the prepared models from the CESAL models folder on Google Drive, checked against their MD5 checksums: per seed, the 81 BAT checkpoints with their EM-GMM thresholds, and the Q-BAT ExecuTorch programs (all 81 learners for OpenStack, the deployed trio for HDFS) with the edge thresholds.
 
-Dataset accounting: preprocessing reports source references, bundled sequence counts, per-event context rows, standardization and complete model windows. OpenStack source-message descriptions use the paper's counts: 207,820 total, 52,312 training, 137,074 normal test (derived from the split), and 18,434 abnormal test. Actual generated context rows and windows are reported separately from the current bundled inputs; these runtime counts are not replaced with paper references. HDFS training and abnormal log-sequence counts match Section 4.1 (4,855 and 16,838), but bundled total log sequences are 575,059 versus 575,061 in the original anomaly_label.csv (two fewer normal log sequences). HDFS bundled parsed events total 11,172,157 versus 11,175,629 source messages in the paper. README.md documents these stages and windowing losses. Inputs are used unchanged, and optional raw files are not scanned during normal inference.
+One command runs the whole detection pipeline per dataset: python run.py all os (master seeds 59, 82, 11, 67, 80) and python run.py all hdfs (master seed 44). Per seed, it trains the 81 BAT learners, calibrates their EM-GMM thresholds and scores the BAT majority vote, exports the deployed Q-BAT trio to ExecuTorch, and runs edge detection, Mahalanobis routing of 10% of the blocks and cloud verification. For OpenStack it then scores Q-BAT and CESAL over every trio of the 81 learners; for HDFS it continues with the incident queues, classification and workflow selection. Each stage is also a separate command (train, eval, convert, infer, trios, summary), and stages whose results exist are skipped. Results per seed are in outputs/<dataset>/s<seed>/, and python run.py summary <dataset> prints BAT, Q-BAT and CESAL per seed and their mean.
 
-One-time software check: in cesal-edge, run python run.py check. It reports VERIFIED by component and ends with Core software checks completed successfully. Failures and skipped checks are identified; diagnostics are saved under outputs/checks/. A successful install.sh already includes this check. Repeat after relevant code/environment changes or when troubleshooting, not before every normal run. Software checks alone do not establish that pretrained models or LLMs have executed.
+One-time software check: in cesal-edge, run python run.py check. It reports VERIFIED by component and ends with Core software checks completed successfully. Failures and skipped checks are identified; diagnostics are saved under outputs/checks/. A successful install.sh already includes this check. The unit tests run with python -m pytest tests.
 
-Small real experiment: after downloading checkpoints, run python run.py smoke os once. It selects ten complete OpenStack windows (500 normal and 500 abnormal events) after full-dataset preprocessing, preserving event encoding and training-based scaling. It uses three published Q-BAT models, the existing 10% event-routing policy and three BAT models. The observed local CPU runtime was about 80 seconds; allow roughly 1-2 minutes on comparable hardware, excluding setup/downloads. Each run writes under outputs/smoke/os/run_*/, including experiment.json, copied inputs/thresholds, output arrays, pipeline.log and READY.txt after validation. The terminal shows execution progress and component readiness without detection metrics or anomaly-count summaries. Full pipeline output is retained in pipeline.log for troubleshooting; subset metrics there are not Table 3 results. Normal evaluation retains the full test set and all 81 BAT cloud models, with its usual score reporting.
+Small real experiment: once seed 59's OpenStack models are trained and evaluated (python run.py all os --seed 59), python run.py smoke runs every abnormal test block and six normal ones through the three Q-BAT programs, 10% routing and three BAT learners, and verifies the outputs. It writes under outputs/smoke/os/run_*/ and shows readiness, not detection scores.
 
-Paper-result evaluation: claims 1-4 below cover OpenStack detection (Table 3), standalone HDFS classification (Table 7), and workflow selection (Table 1). Together these take roughly 5-6 hours after setup/downloads on the documented workstation. Classification scores use macro averaging.
+Reproducible training: each master seed derives a stable seed for every learner from the dataset and its hyperparameters, fixing its initialization, bootstrap sample and data order. Deterministic kernels are required, and training_manifest.json records seeds, configuration, input and source hashes, model hashes, software versions and hardware. Identical weights across different GPUs or library versions are not guaranteed. Training refuses to overwrite an existing checkpoint directory.
 
-Reproducible training: training is seeded end to end. Every learner takes a stable seed derived from the master seed (62 by default), the dataset and its hyperparameters; deterministic kernels are required and training_manifest.json records seeds, configurations, input and source hashes, model hashes, software versions and hardware. Two independent OpenStack runs of the same seed produced byte-identical checkpoints for all 81 learners on the documented workstation; identical weights across different hardware or library versions are not guaranteed. Training refuses to overwrite an existing checkpoint directory.
+Workflows are selected and printed; no mitigation is executed against a cluster. This is a research artifact, not a production response service.
 
-New seeded baseline: python run.py baseline os --edge-python <edge Python path> trains 81 BAT learners with master seed 62 by default, the seed the published OpenStack checkpoints were trained with, measures the BAT ensemble, exports Q-BAT, calibrates shared thresholds and runs detection with checkpoints under checkpoints/baselines/ and results under outputs/baselines/. The three edge architectures are kept from the released inference configuration; no seed or model search is performed, and no stage is gated on matching a published score. Q-BAT reuses each corresponding BAT .pth threshold unchanged. It records per-learner seeds, deterministic settings, inputs, software/hardware and artifact hashes. EM-GMM thresholds depend on the installed scikit-learn version, so calibration must run with the pinned cloud requirements. It preserves the released model set and establishes a seeded, documented training protocol. The released OpenStack checkpoints come from this protocol and are reproduced by training with the default seed; the released HDFS checkpoints predate it, so an HDFS run produces a new seeded model set with newly measured scores. The full training workflow is separate from the short evaluation path. Repeatability is scoped to the same software and hardware; newly measured scores must be reported for new models.
-
-Full HDFS detection is supported but its estimated 15-day CPU edge scan is outside the proposed one-day evaluation path. OpenStack is also evaluated in the paper and exercises the same detection implementation. HDFS classification uses the bundled labelled test set independently of detection. The full detection-to-response queue path requires HDFS detection outputs and is not part of the short path. Workflows are selected and printed; no mitigation is executed against a cluster. This is a research artifact, not a production response service.
-
-Public release: CESAL source, parsed data, configurations, thresholds and checks are public; model/runtime downloads are linked by the supplied tools. Third-party datasets and models retain their licenses and access conditions. The evaluated revision will be deposited in a permanent public archive with a DOI for the final version. GitHub is the location for evaluation.
+Public release: CESAL source, data builders, configurations and checks are public. Third-party datasets and models retain their licenses and access conditions. The evaluated revision will be deposited in a permanent public archive with a DOI for the final version. GitHub is the location for evaluation.
 """
 
 destructive = """
-No workflow executes actions against an external cluster. Local files can be overwritten: infer replaces results in its configured output directory; eval recalibrates every learner's threshold and replaces the bundled threshold files under outputs/<dataset>/ unless a separate threshold_output is configured; classify can replace its results and summary files. Training rejects checkpoint directories already containing .pth files; conversion refuses to replace an existing .pte. The baseline workflow creates fresh checkpoint and output directories for all stages.
-Run inference before evaluation as documented, and back up the threshold files before eval if later inference must reuse the shipped calibration. These are existing pipeline behaviors, unchanged by readiness checks.
+No workflow executes actions against an external cluster. Local files can be overwritten: data rewrites data/<dataset>/ from the raw logs; eval rewrites the seed's thresholds and BAT result under outputs/<dataset>/s<seed>/; infer, trios and summary replace their results; classify can replace its results and summary files. Training refuses checkpoint directories that already contain checkpoints, and conversion refuses to replace an existing .pte.
 The check and smoke commands use separate run directories; smoke copies its inputs and thresholds without changing the full evaluation configuration.
-Installation creates or updates Conda environments and dependencies. Downloads write checkpoints/runtime files locally; LLM weights use the Hugging Face cache. Logs and repeated experiment outputs consume additional disk space.
+Installation creates or updates Conda environments and dependencies. LLM weights use the Hugging Face cache. Checkpoints, logs and outputs consume additional disk space.
 """
 
-# Paper claims only. Readiness checks above do not reproduce paper scores.
-claim1 = "On OpenStack, Q-BAT provides edge-side detection, and CESAL's 10% event routing with BAT cloud verification achieves the collaborative detection result in Table 3."
-script1 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-3--run-the-detection-pipeline"
+claim1 = "On OpenStack, BAT (81 EM-AT learners, majority vote), Q-BAT (3 quantized learners on the edge) and CESAL (Q-BAT with 10% of the blocks verified by BAT) achieve block-level F1 of 100.00, 99.95 and 99.98, as the mean over the five master seeds."
+script1 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-8-run-the-openstack-experiments"
 expected1 = """
-In cesal-edge, run python run.py download os once, then python run.py infer os. Inference takes about 3-3.5 hours on the documented workstation and starts the cloud environment automatically. The final Edge and Hybrid rows report percentage scores. Table 3 references: Edge P 98.09, R 100.00, F1 99.03; Hybrid P 99.90, R 100.00, F1 99.95. Proposed reproduction tolerance: 0.1 percentage points in F1. Predictions and ground truth are saved under outputs/os/. Do not compare smoke-experiment subset scores against these full-test-set references.
+In cesal-edge, run python run.py data os, then python run.py all os. On the documented workstation one seed takes about 1 h 50 min; the cloud stages start in cesal-cloud automatically. The run ends with the five-seed summary (outputs/os/summary.txt): F1 per seed with false positives/false negatives, and their mean. Expected means: BAT 100.00, Q-BAT 99.95, CESAL 99.98, where Q-BAT and CESAL are the mean over every trio of each seed's learners. The deployed trio scores 100.00 for Q-BAT and CESAL at every seed. Retrained models on other GPUs or library versions can differ slightly.
 """
 
-claim2 = "The full 81-model BAT ensemble achieves the OpenStack cloud-only detection result in Table 3 using majority voting."
-script2 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#evaluate-the-ensemble"
+claim2 = "On HDFS, BAT, Q-BAT and CESAL achieve block-level F1 of 100.00, 99.82 and 99.97 for master seed 44."
+script2 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-4-train-and-evaluate-bat-hdfs"
 expected2 = """
-After claim 1, switch to cesal-cloud and run python run.py eval os majority. This takes about 8 minutes on the documented GPU. The final majority-vote result reports percentages: P 99.99, R 100.00, F1 99.99. Proposed reproduction tolerance: 0.1 percentage points in F1. Evaluation also rewrites cloud thresholds as described in destructive; preserve the shipped file if subsequent inference should use its calibration.
+On a GPU node with more than 32 GB RAM, in cesal-edge, run python run.py data hdfs, then python run.py all hdfs. On GH200 nodes (six learners at a time per GPU), training takes 2-4 h and evaluation about 10 min per learner; the edge scan of the 115,012 test blocks takes about 16.5 h on a 28-thread x86 CPU (the C++ ExecuTorch runner) and the cloud check of the 11,501 routed blocks about 5 min. Expected (115,012 test blocks, 1,679 abnormal): BAT F1 100.00 (0 false positives, 0 false negatives), Q-BAT F1 99.82 (6/0), CESAL F1 99.97 (1/0). Retrained models on other GPUs or library versions can differ slightly.
 """
 
-claim3 = "On the bundled HDFS open-set classification test set, retrieval-augmented Qwen2.5-14B-Instruct achieves the best-backbone result reported in Table 7 across ten known anomaly types and the unknown category."
-script3 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-4--incident-classification-and-controlled-response-hdfs"
+claim3 = "On the HDFS open-set classification test set, retrieval-augmented Qwen2.5-14B-Instruct achieves the best-backbone result reported in Table 7 across ten known anomaly types and the unknown category."
+script3 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-7-incident-classification-and-response-hdfs"
 expected3 = """
-In cesal-cloud, run python run.py classify qwen2.5-14b-instruct. It uses the bundled 4,124-sequence test set and knowledge base; no HDFS detection run is required. Allow about 1 h 51 m on the documented GPU after downloading approximately 28 GB of model weights. The Qwen/Qwen2.5-14B-Instruct row in outputs/hdfs/llm/model_summary.csv stores macro-averaged scores as fractions (0-1). Multiply macro_precision, macro_recall and macro_f1 by 100 to compare with the paper's percentages: P 79.71, R 92.07, F1 83.03. The terminal displays percentages directly. Proposed reproduction tolerance: 1 percentage point in macro-F1 for model/kernel-version variation. Per-class references are in outputs/hdfs/llm/table7_reference_metrics.csv. On a 16 GB GPU, follow the README's allocator/offloading instructions.
+In cesal-cloud, run python run.py classify qwen2.5-14b-instruct. It uses the 4,124-sequence test set and knowledge base in data/HDFS/open_set/; no HDFS detection run is required. Allow about 1 h 51 m on the documented GPU after downloading approximately 28 GB of model weights. The Qwen/Qwen2.5-14B-Instruct row in outputs/hdfs/llm/model_summary.csv stores macro-averaged scores as fractions (0-1). Multiply macro_precision, macro_recall and macro_f1 by 100 to compare with the paper's percentages: P 79.71, R 92.07, F1 83.03. The terminal displays percentages directly. Proposed reproduction tolerance: 1 percentage point in macro-F1 for model/kernel-version variation. Per-class references are in outputs/hdfs/llm/table7_reference_metrics.csv. On a 16 GB GPU, set PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True as the README describes.
 """
 
 claim4 = "The response module maps predicted known HDFS anomaly types to their predefined Table 1 workflows and unknown types to human investigation without automated mitigation."
-script4 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-4--incident-classification-and-controlled-response-hdfs"
+script4 = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-7-incident-classification-and-response-hdfs"
 expected4 = """
-After claim 3, run python -m incident_response.workflows --results outputs/hdfs/llm/results_Qwen_Qwen2.5-14B-Instruct.csv. This takes seconds on CPU and prints a row per predicted label with its sequence count and selected workflow. Known labels map to their named workflows; Other anomaly type maps to Unknown Anomaly Types. Definitions are in incident_response/workflows.py. This checks workflow selection without executing cluster actions or requiring the multi-day HDFS detection run.
+After claim 3, run python -m incident_response.workflows --results outputs/hdfs/llm/results_Qwen_Qwen2.5-14B-Instruct.csv. This takes seconds on CPU and prints a row per predicted label with its sequence count and selected workflow. Known labels map to their named workflows; Other anomaly type maps to Unknown Anomaly Types. Definitions are in incident_response/workflows.py. This checks workflow selection without executing cluster actions or requiring the HDFS detection run.
 """
 
 hw = """
-Linux x86-64 CPU: required by the supplied native ExecuTorch runner. Software checks and the small detection experiment require no GPU.
-Full evaluation timings: measured locally on workstations including an Intel i7-14700, NVIDIA RTX 2000 Ada with 16 GB VRAM, and 32 GB RAM. Use an NVIDIA GPU for practical full BAT/LLM evaluation runtimes. Large LLMs may offload weights to system RAM.
-Disk: approximately 12 GB for detection assets/runtime/results, plus approximately 28 GB for Qwen2.5-14B weights. Also allow approximately 3.5 GB per dataset for cached BAT ZIP archives, plus space for Conda environments or the approximately 10 GB Docker image and its extracted layers.
-Physical Raspberry Pi measurements from Table 6 are excluded from the proposed workstation evaluation.
+Linux x86-64 CPU: required by the supplied native ExecuTorch runner. Software checks require no GPU.
+OpenStack: measured on an Intel i7-14700 (28 threads), NVIDIA RTX 2000 Ada with 16 GB VRAM, and 32 GB RAM.
+HDFS: training and BAT evaluation need more than 32 GB RAM and an NVIDIA GPU; the released models were trained on V100 (16/32 GB) and GH200 (480 GB) GPU nodes.
+Disk: about 3.5 GB of BAT checkpoints per seed, about 3 GB for the ExecuTorch runtime, a few GB of outputs per seed, the Loghub raw logs (OpenStack about 60 MB, HDFS_v1 about 1.8 GB unpacked), and about 28 GB for the Qwen2.5-14B weights.
+Physical Raspberry Pi measurements from Table 6 are excluded from the proposed evaluation.
 """
 
 sw = """
-Native setup: Linux (tested on Ubuntu 24.04.2), Conda and Python 3.10. Run install.sh to create cesal-edge (PyTorch 2.6 CPU, ExecuTorch 0.5.0) and cesal-cloud (PyTorch 2.4, CUDA 12.4, transformers 4.47). Dependency pins are in environment/edge/requirements.txt and environment/cloud/requirements.txt.
-Container alternative: the published ghcr.io/kismetzz28/cesal:v1.3 image includes both Conda environments, classification dependencies, the ExecuTorch runtime, and the check and smoke commands. Rebuild the supplied Dockerfile to include later local source changes. GPU containers require an NVIDIA driver and NVIDIA Container Toolkit; CPU-only checks do not.
-GPU runs need a driver compatible with CUDA 12.4. Set CESAL_CLOUD_PYTHON if the cloud interpreter is outside the default location; the Dockerfile sets it for the container.
-The optional dashboard is not required for any claim above.
+Native setup: Linux (tested on Ubuntu 24.04.2) and Conda. install.sh creates cesal-edge (Python 3.10, PyTorch 2.6 CPU, ExecuTorch 0.5.0), cesal-cloud (Python 3.10, PyTorch 2.4, CUDA 12.4, transformers 4.47) and logparser (Python 3.7, Loghub's Drain parser for the OpenStack logs). Dependency pins are in environment/edge, environment/cloud and environment/logparser.
+Container alternative: the image ghcr.io/kismetzz28/cesal:v1.3 (docker pull, or docker build from the repository) holds the same three environments and the ExecuTorch runtime. GPU containers require an NVIDIA driver and the NVIDIA Container Toolkit.
+GPU runs need a driver compatible with CUDA 12.4. Set CESAL_CLOUD_PYTHON or CESAL_LOGPARSER_PYTHON if those interpreters are outside the conda base; the Dockerfile sets both.
 """
 
 api = """
-No paid inference service or API key is required for the proposed experiments. Network access is needed during installation and downloads from package repositories, GitHub/container registry, Google Drive and Hugging Face.
-BAT/Q-BAT checkpoints and the ExecuTorch runtime are fetched without credentials. BAT ZIP file IDs and SHA-256 checksums are in tools/bat_archives.json; Q-BAT and runtime download locations are in tools/download_checkpoints.py and tools/setup_executorch.py. BAT archives are verified before installing their 81 models, and local archives are reused. Qwen2.5-14B-Instruct is downloaded by the classification command.
+No paid inference service or API key is required. Network access is needed during installation and to download the Loghub logs (Google Drive, fetched by run.py data), the prepared models (Google Drive, fetched by run.py download), the ExecuTorch runtime (Google Drive, fetched by tools/setup_executorch.py) and the LLM weights (Hugging Face).
 The optional four-backbone sweep includes gated Llama-3.1-8B-Instruct and Gemma-2-9B-IT models; those require accepting publisher terms and authenticating with Hugging Face. They are not required for the Qwen-only claim.
 """
 gui = "n"
 
-provenance = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#datasets-and-provenance"
-ethics = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#provenance-and-ethics"
+provenance = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-2-download-and-build-the-data"
+ethics = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md#step-2-download-and-build-the-data"
 readme = "https://github.com/kiSmetZz28/CESAL/blob/main/README.md"

@@ -1,6 +1,6 @@
 """LLM-based open-set incident classification and controlled response (paper Sec. 3.7).
 
-Detected abnormal HDFS log sequences are classified by a RAG-enhanced LLM into one of 10
+Detected abnormal HDFS blocks are classified by a RAG-enhanced LLM into one of 10
 known anomaly types or "Other anomaly type", and each label is mapped to its response
 workflow (paper Table 1).
 

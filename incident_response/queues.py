@@ -1,15 +1,14 @@
 """Build CESAL's anomaly queues from the HDFS collaborative LAD outputs (paper Sec. 3.1).
 
-A test log sequence (one line of the LAD test files) is detected as abnormal when CESAL's final
-prediction — edge Q-BAT, with routed events replaced by cloud BAT —
-marks any of its events anomalous. Each detected log sequence becomes an incident record:
+A test block is detected as abnormal when CESAL's final block decision (edge Q-BAT, with the
+routed blocks decided by the cloud BAT) flags it. Each detected block becomes an incident record:
 
-  Q_C  queue_cloud.csv   at least one anomalous event was verified by cloud-side BAT
-  Q_E  queue_edge.csv    every anomalous event was decided locally by edge-side Q-BAT
+  Q_C  queue_cloud.csv   the block was verified by the cloud-side BAT
+  Q_E  queue_edge.csv    the block was decided locally by the edge-side Q-BAT
 
-Records hold the sequence's template events and detection metadata. Block IDs and
-timestamps are not part of the LAD test data. `ground_truth` (1 = log sequence from the abnormal
-test file) is kept for evaluation only.
+Records hold the block ID, its template events in log order (data/HDFS/test_blocks.csv, written by
+tools/build_hdfs.py) and detection metadata. `ground_truth` (1 = abnormal block) is kept for
+evaluation only.
 
 Usage (from project root):
   python -m incident_response.queues --config configs/llm/hdfs.yaml
@@ -21,7 +20,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from typing import Tuple
 
 import numpy as np
 import pandas as pd
@@ -36,35 +35,29 @@ from cesal_core.utils.steps import StepReporter
 _ABOUT = """
 Turn raw detections into incidents, classify each one, and select a response.
 
-Flagged log sequences are filed into two queues: Q_E for what the edge tier decided
-alone, Q_C for what the cloud tier confirmed. Each queued sequence is then
+Flagged blocks are filed into two queues: Q_E for what the edge tier decided
+alone, Q_C for what the cloud tier confirmed. Each queued block is then
 matched against a library of known incident types; anything matching none of
 them is kept as unknown and referred to an analyst. Known types map to a
 predefined response workflow, whose higher-risk actions require administrator
 approval.
 """
 
-# LAD test files in the order HDFSSegLoader concatenates them (normal first, then abnormal)
-TEST_FILES = (("hdfs_test_normal.txt", 0), ("hdfs_test_abnormal.txt", 1))
 QUEUE_FILES = {"edge": "queue_edge.csv", "cloud": "queue_cloud.csv"}
+BLOCKS_FILE = "test_blocks.csv"   # one row per test block, in the order the detector scores them
 
 
-def load_sessions(data_path: str) -> Tuple[List[List[str]], np.ndarray]:
-    """Event-ID sequences of all test log sequences and their sequence-level ground truth."""
-    sequences, labels = [], []
-    for fname, label in TEST_FILES:
-        with open(os.path.join(data_path, fname)) as f:
-            for line in f:
-                sequences.append(line.split())
-                labels.append(label)
-    return sequences, np.array(labels, dtype=np.int8)
+def load_blocks(data_path: str) -> pd.DataFrame:
+    """The test blocks: BlockId, events in log order ("E5 E22 ..."), n_events, label."""
+    path = os.path.join(data_path, BLOCKS_FILE)
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} not found — build the HDFS data first: python run.py data hdfs")
+    return pd.read_csv(path)
 
 
 def final_predictions(out_dir: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per-event edge predictions, final hybrid predictions, and the routed-to-cloud mask.
-
-    Mirrors cesal_inference_pipeline/cloud_runner.py to construct operational predictions for the incident queues.
-    """
+    """Per-block edge decisions, final hybrid decisions and the routed-to-cloud mask
+    (as cesal_inference_pipeline/cloud_runner.py combines them)."""
     edge = np.load(os.path.join(out_dir, "edge_preds_raw.npy")).astype(np.int8)
     routed = np.zeros(len(edge), dtype=bool)
     hybrid = edge.copy()
@@ -79,39 +72,27 @@ def final_predictions(out_dir: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]
     return edge, hybrid, routed
 
 
-def build_queues(sequences: List[List[str]], ground_truth: np.ndarray, edge: np.ndarray,
+def build_queues(blocks: pd.DataFrame, ground_truth: np.ndarray, edge: np.ndarray,
                  hybrid: np.ndarray, routed: np.ndarray, energy: np.ndarray) -> pd.DataFrame:
-    n = len(hybrid)
-    lengths = np.array([len(s) for s in sequences], dtype=np.int64)
-    starts = np.concatenate([[0], np.cumsum(lengths)[:-1]])
-    ends = starts + lengths
-    s_clip, e_clip = np.minimum(starts, n), np.minimum(ends, n)   # events past the last full window are unscored
-
-    def per_session(mask: np.ndarray) -> np.ndarray:
-        csum = np.concatenate([[0], np.cumsum(mask, dtype=np.int64)])
-        return csum[e_clip] - csum[s_clip]
-
-    n_anomalous = per_session(hybrid == 1)
-    n_cloud = per_session((hybrid == 1) & routed)
-    n_edge = per_session((hybrid == 1) & ~routed)
-    n_routed = per_session(routed)
-
+    if not (len(blocks) == len(hybrid) == len(ground_truth)):
+        raise ValueError(f"{len(blocks):,} test blocks, but {len(hybrid):,} block decisions: the detection "
+                         "outputs do not belong to this data folder.")
+    if not np.array_equal(blocks["label"].to_numpy(), ground_truth):
+        raise ValueError("test_blocks.csv labels differ from the detector's ground truth.")
     rows = []
-    for i in np.flatnonzero(n_anomalous > 0):
+    for i in np.flatnonzero(hybrid == 1):
         rows.append({
-            "session_id": int(i),
-            "queue": "cloud" if n_cloud[i] > 0 else "edge",
-            "template_sequence": " ".join(f"E{e}" for e in sequences[i]),
-            "n_events": int(lengths[i]),
-            "n_scored_events": int(e_clip[i] - s_clip[i]),
-            "n_anomalous_events": int(n_anomalous[i]),
-            "n_edge_anomalous": int(n_edge[i]),
-            "n_cloud_anomalous": int(n_cloud[i]),
-            "n_routed_events": int(n_routed[i]),
-            "edge_energy_max": json.dumps([round(float(v), 6) for v in energy[s_clip[i]:e_clip[i]].max(axis=0)]),
+            "block_index": int(i),
+            "block_id": blocks["BlockId"].iat[i],
+            "queue": "cloud" if routed[i] else "edge",
+            "template_sequence": blocks["events"].iat[i],
+            "n_events": int(blocks["n_events"].iat[i]),
+            "edge_decision": int(edge[i]),
+            "edge_energy": json.dumps([round(float(v), 6) for v in energy[i]]),
             "ground_truth": int(ground_truth[i]),
         })
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["block_index", "block_id", "queue", "template_sequence", "n_events",
+                                       "edge_decision", "edge_energy", "ground_truth"])
 
 
 def main() -> None:
@@ -128,17 +109,17 @@ def main() -> None:
 
     with rep.step("queue") as st:
         st.phase("reading the detector predictions")
-        sequences, ground_truth = load_sessions(data_path)
+        blocks = load_blocks(data_path)
         edge, hybrid, routed = final_predictions(out_dir)
+        ground_truth = np.load(os.path.join(out_dir, "ground_truth.npy")).astype(int)
         energy = np.load(os.path.join(out_dir, "energy_matrix.npy"), mmap_mode="r")
-        st.detail("log sequences in the test set", len(sequences))
-        st.detail("events scored", f"{len(hybrid):,} of {sum(map(len, sequences)):,}")
-        # routed counts every event sent to the cloud, not just the flagged ones.
-        st.detail("events flagged", f"{int(hybrid.sum()):,}")
-        st.detail("events re-verified in cloud", int(routed.sum()))
+        st.detail("test blocks", f"{len(blocks):,}")
+        st.detail("blocks flagged", f"{int(hybrid.sum()):,}")
+        # routed counts every block sent to the cloud, not just the flagged ones.
+        st.detail("blocks re-verified in cloud", f"{int(routed.sum()):,}")
 
-        st.phase("queueing each detected log sequence by originating tier")
-        records = build_queues(sequences, ground_truth, edge, hybrid, routed, energy)
+        st.phase("queueing each detected block by originating tier")
+        records = build_queues(blocks, ground_truth, edge, hybrid, routed, energy)
         os.makedirs(cfg["queue_dir"], exist_ok=True)
         counts = {}
         pad = " " * (steps.body_indent() or 3)
@@ -152,12 +133,9 @@ def main() -> None:
             logging.info("%s%-8s%12s%16s%14s", pad, queue, f"{len(part):,}",
                          f"{int(part['ground_truth'].sum()):,}",
                          f"{int((part['ground_truth'] == 0).sum()):,}")
-        starts = np.concatenate([[0], np.cumsum([len(s) for s in sequences])[:-1]])
-        unscored = (starts >= len(hybrid)) & (ground_truth == 1)
-        missed = int((ground_truth == 1).sum() - unscored.sum() - records["ground_truth"].sum())
-        if missed or int(unscored.sum()):
-            st.warn(f"{missed} abnormal log sequences were not detected, and "
-                    f"{int(unscored.sum())} fell past the last full window and were never scored.")
+        missed = int(ground_truth.sum() - records["ground_truth"].sum())
+        if missed:
+            st.warn(f"{missed} abnormal blocks were not detected.")
 
         st.outcome(**{
             "incidents queued": len(records),

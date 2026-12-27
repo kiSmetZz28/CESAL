@@ -1,28 +1,43 @@
-dataset: "Openstack"
-win_size: 100
-data_seq_len: 10
-input_c: 10
-batch_size: 64
-data_path: "data/OpenStack"
-output_dir: "outputs/os"
-threshold_output: "outputs/os/thresholds_edge.yaml"
+# OpenStack collaborative LAD (edge Q-BAT + cloud BAT). Template over the master seeds of
+# configs/training/os.yaml; run.py resolves '{seed}' and runs each seed. Reported rows: BAT, and Q-BAT /
+# hybrid as the mean over every Q-BAT trio of the grid (report_trios: all; python run.py trios os).
+# The deployed trio below runs end to end on the edge runtime (python run.py infer os).
+seeds: [59, 82, 11, 67, 80]
 
+dataset: "Openstack"
+data_path: "data/OpenStack"
+win_size: 440
+data_seq_len: 9
+input_c: 10
+event_mapping: "shared"
+duration_feature: true
+batch_size: 64
+output_dir: "outputs/os/s{seed}/detect"
+threshold_output: "outputs/os/s{seed}/thresholds_edge.yaml"
+
+# Hybrid: the 10% of blocks whose edge score vectors lie closest to the threshold vector (Mahalanobis
+# distance) are verified by the cloud BAT.
 routing_tolerance: 0.1
 routing_distance: "ma"
 
+# What the summary reports as Q-BAT and hybrid: 'all' = mean over every trio, 'deployed' = the trio below.
+report_trios: all
+
+# Deployed Q-BAT trio; each learner keeps its BAT threshold.
 edge_models:
-  - name: "qbat_e10_k5_l6_b96"
-    checkpoint: "checkpoints/qbat/os/Openstack_e10_k5_l6_b96.pte"
-  - name: "qbat_e3_k5_l3_b32"
-    checkpoint: "checkpoints/qbat/os/Openstack_e3_k5_l3_b32.pte"
-  - name: "qbat_e6_k1_l6_b96"
-    checkpoint: "checkpoints/qbat/os/Openstack_e6_k1_l6_b96.pte"
+  - name: "qbat_e6_k4_l3_b32"
+    checkpoint: "checkpoints/qbat/os/s{seed}/Openstack_e6_k4_l3_b32.pte"
+  - name: "qbat_e6_k4_l3_b64"
+    checkpoint: "checkpoints/qbat/os/s{seed}/Openstack_e6_k4_l3_b64.pte"
+  - name: "qbat_e6_k5_l3_b64"
+    checkpoint: "checkpoints/qbat/os/s{seed}/Openstack_e6_k5_l3_b64.pte"
 
 cloud:
-  model_save_path: "checkpoints/bat/os"
-  thresholds_yaml: "outputs/os/thresholds_cloud.yaml"
+  model_save_path: "checkpoints/bat/os/s{seed}"
+  thresholds_yaml: "outputs/os/s{seed}/thresholds_cloud.yaml"
   voting: "majority"
+  infer_batch_size: 8
   num_epochs: [3, 6, 10]
-  k: [1, 3, 5]
+  k: [3, 4, 5]
   e_layer_num: [3, 6, 8]
   batch_size: [32, 64, 96]

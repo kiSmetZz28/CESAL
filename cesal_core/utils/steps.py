@@ -1,10 +1,8 @@
 """Uniform step-by-step progress reporting for the CESAL pipelines.
 
-Every runner (cesal_inference_pipeline.run, cloud_runner.py, dashboard/demo_runner.py)
-reports through one :class:`StepReporter`, so the terminal and log file show the same
-numbered steps, and the dashboard reads structured events instead of parsing prose.
-Events are one-line JSON on stdout prefixed ``@@CESAL``, emitted only when
-``CESAL_EVENTS=1`` (set by the dashboard).
+Every runner (training, evaluation, export, cesal_inference_pipeline.run, cloud_runner.py,
+the all-trio evaluation, incident response) reports through one :class:`StepReporter`, so the
+terminal and log file show the same numbered steps.
 
     rep = StepReporter("infer", dataset="HDFS", steps=INFER_STEPS)
     with rep.step("edge") as st:
@@ -35,27 +33,26 @@ _STEP_PCT = 5
 
 __all__ = [
     "StepReporter", "Step", "INFER_STEPS", "TRAIN_STEPS", "CONVERT_STEPS",
-    "EVAL_STEPS", "DOWNLOAD_STEPS", "CLASSIFY_STEPS", "RESPOND_STEPS",
+    "EVAL_STEPS", "TRIOS_STEPS", "CLASSIFY_STEPS", "RESPOND_STEPS",
     "current", "current_run",
     "bars_suppressed", "clear_bar", "redraw_bar", "fmt_count", "fmt_secs",
     "leader", "body_indent",
 ]
 
-# Step plans shared by the CLI runners, the demo runner and the dashboard:
+# Step plans shared by the CLI runners:
 # (id, title, plain-language explanation printed under the step banner).
 
 INFER_STEPS: List[Tuple[str, str, str]] = [
     ("edge",   "Edge-side detection with Q-BAT",
-     "The quantized Q-BAT ensemble scores events in complete test windows and\n"
-     "combines the learners' thresholded predictions by majority vote."),
+     "The quantized Q-BAT trio scores every test block (its highest event energy)\n"
+     "and combines the learners' thresholded verdicts by majority vote."),
     ("route",  "Mahalanobis uncertainty routing",
-     "The routing policy ranks event-score vectors by distance from the threshold\n"
-     "vector and selects the configured share for cloud verification."),
+     "The routing policy ranks the blocks' score vectors by distance from the\n"
+     "threshold vector and selects the configured share for cloud verification."),
     ("cloud",  "Cloud-side verification with BAT",
-     "The full-precision BAT ensemble re-evaluates the routed events packed into\n"
-     "complete windows; any incomplete tail retains its edge verdicts."),
+     "The full-precision BAT ensemble re-scores the routed blocks and votes."),
     ("hybrid", "Collaborative merge and scoring",
-     "Cloud verdicts supersede the edge verdicts for cloud-verified events, and the\n"
+     "Cloud verdicts supersede the edge verdicts for the routed blocks, and the\n"
      "merged prediction is scored against ground truth."),
 ]
 
@@ -80,18 +77,19 @@ EVAL_STEPS: List[Tuple[str, str, str]] = [
     ("score",    "Score each EM-AT learner on its own",
      "Each learner is evaluated independently to establish its standalone detection\n"
      "performance and calibrate its threshold."),
-    ("ensemble", "Grow the BAT ensemble",
-     "Learners are accumulated incrementally to compare ensemble\n"
-     "performance with individual members."),
+    ("ensemble", "Vote the BAT ensemble",
+     "The learners' block verdicts are combined by majority vote and scored\n"
+     "against ground truth."),
 ]
 
-# `run.py download` — fetch the checkpoints and runtime the pipeline needs.
-DOWNLOAD_STEPS: List[Tuple[str, str, str]] = [
-    ("check", "Check what is already here",
-     "Inventory the local checkpoints and runtime so nothing is fetched twice."),
-    ("fetch", "Download the missing pieces",
-     "Retrieve the published checkpoints and the ExecuTorch runtime the edge tier\n"
-     "requires."),
+# `run.py trios` — Q-BAT and hybrid averaged over every edge trio.
+TRIOS_STEPS: List[Tuple[str, str, str]] = [
+    ("score", "Score every learner, full precision and Q-BAT",
+     "Each of the BAT learners scores the test blocks in full precision and quantized\n"
+     "(A8W4, the arithmetic exported to the .pte), against its BAT threshold unchanged."),
+    ("trios", "Q-BAT and hybrid over every trio",
+     "Every trio of learners votes 2 of 3 at the edge; the hybrid routes the configured\n"
+     "share of blocks to the cloud BAT. Reported: the mean over all trios."),
 ]
 
 # `run.py classify` — benchmark the LLM incident classifier (paper Table 7).
@@ -108,7 +106,7 @@ CLASSIFY_STEPS: List[Tuple[str, str, str]] = [
 # `run.py respond` — detections → queues → classification → response workflows.
 RESPOND_STEPS: List[Tuple[str, str, str]] = [
     ("queue",    "Fill the anomaly queues Q_E / Q_C",
-     "Flagged log sequences are queued by the tier that detected them — edge (Q_E) or\n"
+     "Flagged blocks are queued by the tier that decided them — edge (Q_E) or\n"
      "cloud (Q_C)."),
     ("classify", "Open-set classification of each incident",
      "Each queued sequence is assigned a known incident type, or marked as an\n"
@@ -117,7 +115,7 @@ RESPOND_STEPS: List[Tuple[str, str, str]] = [
      "Known types map to their predefined response workflow; unknown types are\n"
      "assigned a human-investigation workflow. No response actions are executed."),
     ("score",    "Score the classification",
-     "Score the assigned types against ground truth for the labelled log sequences."),
+     "Score the assigned types against ground truth for the labelled blocks."),
 ]
 
 # ── Layout ───────────────────────────────────────────────────────────────────
@@ -131,18 +129,12 @@ _PHASE_INDENT = 5
 _RULE = "─" * _WIDTH
 _RULE_HEAVY = "═" * _WIDTH
 _THIN = "─" * (_WIDTH - _INDENT * 2)
-_EVENT_PREFIX = "@@CESAL "
-
-
-def _events_enabled() -> bool:
-    """Structured events are emitted only when the dashboard asks for them."""
-    return os.environ.get("CESAL_EVENTS") == "1"
 
 
 def bars_suppressed() -> bool:
-    """True when a subordinate tqdm bar should be off: the dashboard is reading the
-    output, stderr is not a terminal, or a step-level bar is already on screen."""
-    if _events_enabled() or not sys.stderr.isatty():
+    """True when a subordinate tqdm bar should be off: stderr is not a terminal, or a
+    step-level bar is already on screen."""
+    if not sys.stderr.isatty():
         return True
     with _bar_lock:
         return _active_bar is not None
@@ -347,13 +339,10 @@ class Step:
                 return
             self._seen_details.add(key)
         logging.info("%s", _leader(label, fmt_count(value), self.indent))
-        self._rep._emit({"t": "step_detail", "id": self.id,
-                         "k": label, "v": str(value)})
 
     def note(self, message: str) -> None:
         """Print a prose line inside the step, folded to the banner width."""
         logging.info("%s", _wrap(message, self.indent))
-        self._rep._emit({"t": "step_note", "id": self.id, "msg": message})
 
     def phase(self, name: str) -> None:
         """Start a named sub-stage (e.g. parsing, scoring, voting): its output is indented
@@ -362,7 +351,6 @@ class Step:
         self._phase_name = name
         self._phase_started = time.perf_counter()
         logging.info("%s", _wrap(name, _INDENT, "▸ "))
-        self._rep._emit({"t": "step_phase", "id": self.id, "name": name})
 
     # Phases quicker than this are not worth a line of their own.
     _PHASE_REPORT_SECS = 1.0
@@ -374,13 +362,10 @@ class Step:
         name, self._phase_name = self._phase_name, ""
         if secs >= self._PHASE_REPORT_SECS:
             logging.info("%s", _leader("took", fmt_secs(secs), _PHASE_INDENT))
-        self._rep._emit({"t": "step_phase_done", "id": self.id,
-                         "name": name, "secs": round(secs, 3)})
 
     def warn(self, message: str) -> None:
         """Print a warning inside the step, folded under a ``!`` marker."""
         logging.warning("%s", _wrap(message, self.indent, "! "))
-        self._rep._emit({"t": "step_warn", "id": self.id, "msg": message})
 
     def expect(self, unit: str, total: int, bar: bool = True) -> None:
         """Declare how many ``unit`` items this step will process. Starts a progress bar
@@ -396,8 +381,6 @@ class Step:
                 _active_bar = _ProgressBar(unit, total)
                 self._bar_unit = unit
                 _active_bar.draw()
-        self._rep._emit({"t": "step_expect", "id": self.id,
-                         "unit": unit, "total": int(total)})
 
     def progress_note(self, text: str) -> None:
         """Set the trailing note on the progress bar (e.g. what is running now)."""
@@ -410,25 +393,17 @@ class Step:
         """Count ``n`` completed items (thread-safe). Prints a milestone every
         ``_STEP_PCT`` percent; per-item records go to the log at DEBUG."""
         with self._lock:
-            c = self._counters.setdefault(unit, {"done": 0, "total": 0,
-                                                 "mark": 0, "epct": -1})
-            c.setdefault("epct", -1)  # counters created before this key existed
+            c = self._counters.setdefault(unit, {"done": 0, "total": 0, "mark": 0})
             c["done"] += n
             done, total = c["done"], c["total"]
             show = False   # print a milestone line to the terminal
-            emit = False   # send a progress event to the dashboard
             if total > 0:
                 pct = done * 100 // total
                 if pct >= c["mark"] + _STEP_PCT or done == total:
                     c["mark"] = (pct // _STEP_PCT) * _STEP_PCT
                     show = True
-                # Events only on whole-percent changes, so long stages don't swamp the stream.
-                if pct != c["epct"] or done == total:
-                    c["epct"] = pct
-                    emit = True
             else:
                 show = done % 25 == 0
-                emit = done % 25 == 0
 
         with _bar_lock:
             if _active_bar is not None and unit == getattr(self, "_bar_unit", None):
@@ -442,9 +417,6 @@ class Step:
                                            self.indent))
             else:
                 logging.info("%s", _leader(unit, f"{done:,} so far", self.indent))
-        if emit:
-            self._rep._emit({"t": "step_progress", "id": self.id, "unit": unit,
-                             "done": done, "total": total})
 
     def outcome(self, **values: Any) -> None:
         """Record the step's result; rendered in its closing block."""
@@ -470,9 +442,6 @@ class Step:
             for line in _wrap_block(self.explain, _INDENT):
                 logging.info("%s", line)
             logging.info("")
-        self._rep._emit({"t": "step_start", "id": self.id, "n": self.index,
-                         "total": self._rep.total, "title": self.title,
-                         "explain": self.explain})
         return self
 
     def __enter__(self) -> "Step":
@@ -500,8 +469,6 @@ class Step:
             logging.error("%s", _wrap(f"failed after {fmt_secs(self.elapsed)} — {exc}",
                                       _INDENT, "✗ "))
             self._rep._record(self, error=str(exc))
-            self._rep._emit({"t": "step_fail", "id": self.id,
-                             "secs": round(self.elapsed, 3), "error": str(exc)})
             return False  # never swallow the exception
 
         self._close_phase(last=True)
@@ -514,19 +481,12 @@ class Step:
             self.state = "failed"
             logging.error("%s", _wrap(self._failure, _INDENT, "✗ "))
             self._rep._record(self, error=self._failure)
-            self._rep._emit({"t": "step_fail", "id": self.id,
-                             "secs": round(self.elapsed, 3),
-                             "error": self._failure,
-                             "outcome": {k: str(v) for k, v in self._outcome.items()}})
             return False
 
         self.state = "done"
         logging.info("%s", _summary_row("✓ step %d complete" % self.index,
                                         fmt_secs(self.elapsed)))
         self._rep._record(self)
-        self._rep._emit({"t": "step_done", "id": self.id,
-                         "secs": round(self.elapsed, 3),
-                         "outcome": {k: str(v) for k, v in self._outcome.items()}})
         return False
 
 
@@ -614,10 +574,6 @@ class StepReporter:
             for i, (_, title, _x) in enumerate(self.plan, start=1):
                 logging.info("%s%d. %s", " " * _INDENT, i, title)
             logging.info("")
-            self._emit({"t": "run_start", "run": run, "dataset": dataset,
-                        "about": about,
-                        "steps": [{"id": i, "title": t, "explain": x}
-                                  for i, t, x in self.plan]})
 
     # ── cross-process handoff ─────────────────────────────────────────────
     def _adopt(self, path: str) -> bool:
@@ -655,17 +611,6 @@ class StepReporter:
         except OSError as exc:
             logging.debug("Could not write step handoff to %s: %s", path, exc)
 
-    # ── event channel ─────────────────────────────────────────────────────
-    def _emit(self, payload: Dict[str, Any]) -> None:
-        """Write one structured event for the dashboard (no-op when disabled)."""
-        if not _events_enabled():
-            return
-        try:
-            sys.stdout.write(_EVENT_PREFIX + json.dumps(payload, default=str) + "\n")
-            sys.stdout.flush()
-        except Exception:  # a broken pipe must never abort the pipeline
-            pass
-
     def _record(self, step: Step, error: str = "") -> None:
         self._records.append({
             "id": step.id, "title": step.title, "index": step.index,
@@ -691,8 +636,6 @@ class StepReporter:
         logging.info(" STEP %d/%d · %s — SKIPPED", index, self.total, title)
         logging.info("%s", _RULE)
         logging.info("%s", _wrap(reason, _INDENT))
-        self._emit({"t": "step_skip", "id": step_id, "n": index,
-                    "title": title, "reason": reason})
 
     def metric(self, label: str, accuracy: float, precision: float,
                recall: float, f_score: float) -> None:
@@ -700,7 +643,6 @@ class StepReporter:
         row = {"label": label, "accuracy": accuracy, "precision": precision,
                "recall": recall, "f_score": f_score}
         self._metrics.append(row)
-        self._emit({"t": "metric", **row})
 
     # ── closing summary ───────────────────────────────────────────────────
     def finish(self, outputs: str = "") -> None:
@@ -744,8 +686,6 @@ class StepReporter:
         logging.info("%s", _summary_row("total time", fmt_secs(total_secs)))
         logging.info("%s", _RULE_HEAVY)
 
-        self._emit({"t": "run_done", "secs": round(total_secs, 3),
-                    "outputs": outputs, "metrics": self._metrics})
         with _active_lock:
             _active_run = None
             _active_step = None

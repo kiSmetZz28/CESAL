@@ -1,3 +1,3 @@
-from .EMAT import EMAT, cluster_percentages, fit_gmm
+from .EMAT import EMAT, fit_mixture
 
-__all__ = ["EMAT", "cluster_percentages", "fit_gmm"]
+__all__ = ["EMAT", "fit_mixture"]

@@ -1,6 +1,6 @@
 """HDFS anomaly type label set shared by the classifier and the response workflows.
 
-Kept free of heavy imports so that light-weight consumers (e.g. the dashboard) can map
+Kept free of heavy imports so that light-weight consumers can map
 labels to workflows without loading torch or scikit-learn.
 """
 

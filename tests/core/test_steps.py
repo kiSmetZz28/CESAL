@@ -1,11 +1,7 @@
-"""Tests for the shared step reporter (cesal_core/utils/steps.py).
-
-These cover the behaviour both the CLI output and the dashboard depend on:
-the numbered step lifecycle, the cross-process handoff that lets the cloud
-process continue the edge process's run, and the structured event stream.
+"""Tests for the shared step reporter (cesal_core/utils/steps.py): the numbered step
+lifecycle, its terminal output, and the cross-process handoff that lets the cloud process
+continue the edge process's run.
 """
-import json
-
 import pytest
 
 from cesal_core.utils import steps
@@ -18,22 +14,6 @@ def _clear_active_run():
     yield
     steps._active_run = None
     steps._active_step = None
-
-
-@pytest.fixture
-def events_on(monkeypatch):
-    """Turn on the structured event stream for one test."""
-    monkeypatch.setenv("CESAL_EVENTS", "1")
-
-
-def read_events(capsys):
-    """Parse the events exactly as the dashboard does: @@CESAL-prefixed stdout."""
-    out = capsys.readouterr().out
-    return [
-        json.loads(line[len(steps._EVENT_PREFIX):])
-        for line in out.splitlines()
-        if line.startswith(steps._EVENT_PREFIX)
-    ]
 
 
 # ── formatting ────────────────────────────────────────────────────────────────
@@ -157,44 +137,23 @@ def test_adopting_a_missing_handoff_falls_back_to_a_fresh_run(tmp_path):
     assert rep.total == 1
 
 
-# ── structured events ─────────────────────────────────────────────────────────
+# ── terminal output ───────────────────────────────────────────────────────────
 
-def test_events_describe_the_whole_run(events_on, capsys):
+def test_records_and_banners_describe_the_whole_run(caplog):
     rep = StepReporter("infer", dataset="OS", steps=[("a", "A"), ("b", "B")])
-    with rep.step("a") as st:
-        st.detail("models", 3)
-        st.expect("models", 2)
-        st.tick("models")
-        st.tick("models")
-        st.outcome(flagged=5)
-    rep.skip("b", "nothing to do")
-    rep.finish(outputs="outputs/os")
-
-    events = read_events(capsys)
-    kinds = [e["t"] for e in events]
-    assert kinds[0] == "run_start"
-    assert kinds[-1] == "run_done"
-    for expected in ("step_start", "step_detail", "step_expect",
-                     "step_progress", "step_done", "step_skip"):
-        assert expected in kinds
-
-    start = next(e for e in events if e["t"] == "step_start")
-    assert (start["id"], start["n"], start["total"]) == ("a", 1, 2)
-
-    done = next(e for e in events if e["t"] == "step_done")
-    assert done["outcome"] == {"flagged": "5"}
-
-    progress = [e for e in events if e["t"] == "step_progress"]
-    assert progress[-1]["done"] == 2 and progress[-1]["total"] == 2
-
-
-def test_no_events_emitted_unless_enabled(monkeypatch, capsys):
-    monkeypatch.delenv("CESAL_EVENTS", raising=False)
-    rep = StepReporter("infer", steps=[("a", "A")])
-    with rep.step("a"):
-        pass
-    rep.finish()
-    assert read_events(capsys) == []
+    with caplog.at_level("INFO"):
+        with rep.step("a") as st:
+            st.detail("models", 3)
+            st.expect("models", 2, bar=False)
+            st.tick("models")
+            st.tick("models")
+            st.outcome(flagged=5)
+        rep.skip("b", "nothing to do")
+        rep.finish(outputs="outputs/os")
+    assert [(r["id"], r["state"]) for r in rep._records] == [("a", "done")]
+    assert rep._records[0]["outcome"] == {"flagged": "5"}
+    text = caplog.text
+    assert "STEP 1/2 · A" in text and "STEP 2/2 · B — SKIPPED" in text and "✓ step 1 complete" in text
 
 
 def test_evaluate_registers_its_scores_with_the_active_run():
@@ -229,15 +188,15 @@ def test_two_tuple_plans_still_work():
     assert rep._records[0]["state"] == "done"
 
 
-def test_step_start_event_carries_the_explanation(events_on, capsys):
+def test_step_banner_carries_the_explanation(caplog):
     rep = StepReporter("infer", steps=steps.INFER_STEPS)
-    with rep.step("edge"):
-        pass
-    start = next(e for e in read_events(capsys) if e["t"] == "step_start")
-    assert start["explain"] == steps.INFER_STEPS[0][2]
+    with caplog.at_level("INFO"):
+        with rep.step("edge"):
+            pass
+    assert " ".join(steps.INFER_STEPS[0][2].split()[:6]) in caplog.text
 
 
-def test_fail_marks_the_step_failed_without_raising(events_on, capsys):
+def test_fail_marks_the_step_failed_without_raising(caplog):
     rep = StepReporter("convert", steps=steps.CONVERT_STEPS)
     with rep.step("convert") as st:
         st.outcome(**{"models converted": "0/4"})
@@ -247,19 +206,18 @@ def test_fail_marks_the_step_failed_without_raising(events_on, capsys):
     assert "No model could be converted." in rec["error"]
     # The outcome collected before the failure is still reported.
     assert rec["outcome"]["models converted"] == "0/4"
-    kinds = [e["t"] for e in read_events(capsys)]
-    assert "step_fail" in kinds and "step_done" not in kinds
+    assert "✗ No model could be converted." in caplog.text and "✓ step" not in caplog.text
 
 
-def test_repeated_identical_details_are_shown_once(events_on, capsys):
+def test_repeated_identical_details_are_shown_once(caplog):
     """A sweep re-reports the same dataset facts for every model it builds."""
     rep = StepReporter("train", steps=steps.TRAIN_STEPS)
-    with rep.step("sweep") as st:
-        for _ in range(5):
-            st.detail("parsed events", "1,000 train")
-        st.detail("parsed events", "different value")
-    details = [e for e in read_events(capsys) if e["t"] == "step_detail"]
-    assert [d["v"] for d in details] == ["1,000 train", "different value"]
+    with caplog.at_level("INFO"):
+        with rep.step("sweep") as st:
+            for _ in range(5):
+                st.detail("parsed events", "1,000 train")
+            st.detail("parsed events", "different value")
+    assert caplog.text.count("1,000 train") == 1 and caplog.text.count("different value") == 1
 
 
 def test_a_step_bar_suppresses_subordinate_bars(monkeypatch):
@@ -291,28 +249,24 @@ def test_progress_bar_renders_percentage_and_estimate():
 
 # ── sub-steps (phases) ────────────────────────────────────────────────────────
 
-def test_phases_are_announced_and_timed(events_on, capsys):
+def test_phases_are_announced_and_closed_with_the_step(caplog):
     rep = StepReporter("infer", steps=steps.INFER_STEPS)
-    with rep.step("edge") as st:
-        st.phase("parsing log data")
-        st.phase("scoring the windows")
-    events = read_events(capsys)
-    opened = [e["name"] for e in events if e["t"] == "step_phase"]
-    closed = [e["name"] for e in events if e["t"] == "step_phase_done"]
-    assert opened == ["parsing log data", "scoring the windows"]
-    # The final phase is closed by the step, not left dangling.
-    assert closed == opened
-    assert all("secs" in e for e in events if e["t"] == "step_phase_done")
+    with caplog.at_level("INFO"):
+        with rep.step("edge") as st:
+            st.phase("parsing log data")
+            st.phase("scoring the blocks")
+    assert "▸ parsing log data" in caplog.text and "▸ scoring the blocks" in caplog.text
+    assert st._phase_name == ""
 
 
-def test_a_phase_open_when_a_step_fails_is_still_closed(events_on, capsys):
+def test_a_phase_open_when_a_step_fails_is_still_closed(caplog):
     rep = StepReporter("infer", steps=steps.INFER_STEPS)
     with pytest.raises(RuntimeError):
         with rep.step("edge") as st:
-            st.phase("scoring the windows")
+            st.phase("scoring the blocks")
             raise RuntimeError("gpu fell over")
-    kinds = [e["t"] for e in read_events(capsys)]
-    assert "step_phase_done" in kinds and "step_fail" in kinds
+    assert st._phase_name == "" and rep._records[0]["state"] == "failed"
+    assert "gpu fell over" in caplog.text
 
 
 def test_phase_names_reach_the_log(caplog):
@@ -324,8 +278,8 @@ def test_phase_names_reach_the_log(caplog):
 
 
 def test_every_plan_has_unique_step_ids():
-    for plan in (steps.INFER_STEPS, steps.TRAIN_STEPS, steps.CONVERT_STEPS,
-                 steps.CLASSIFY_STEPS, steps.RESPOND_STEPS):
+    for plan in (steps.INFER_STEPS, steps.TRAIN_STEPS, steps.CONVERT_STEPS, steps.EVAL_STEPS,
+                 steps.TRIOS_STEPS, steps.CLASSIFY_STEPS, steps.RESPOND_STEPS):
         ids = [e[0] for e in plan]
         assert len(ids) == len(set(ids)), ids
 
@@ -360,7 +314,7 @@ def test_evaluate_returns_percentages_not_fractions():
 def test_every_run_py_command_has_a_step_plan():
     """Each pipeline stage the CLI exposes should report the same way."""
     plans = {
-        "download": steps.DOWNLOAD_STEPS, "train": steps.TRAIN_STEPS,
+        "train": steps.TRAIN_STEPS, "trios": steps.TRIOS_STEPS,
         "eval": steps.EVAL_STEPS, "convert": steps.CONVERT_STEPS,
         "infer": steps.INFER_STEPS, "classify": steps.CLASSIFY_STEPS,
         "respond": steps.RESPOND_STEPS,

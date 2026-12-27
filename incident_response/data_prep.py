@@ -7,13 +7,12 @@ Outputs (default: data/HDFS/open_set/):
   classification_reference.csv        RAG knowledge base: up to 100 most frequent unique template
                                        sequences per known anomaly type (default --top_n 100)
 
-Usage (from project root):
+Usage (from project root; Loghub's HDFS_v1 preprocessed/Event_traces.csv in data/HDFS/raw, from HDFS_v1.zip):
   python -m incident_response.data_prep
   python -m incident_response.data_prep --event_traces /path/to/Event_traces.csv --top_n 100
 """
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -23,9 +22,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from incident_response.classifier import TYPE_TO_TEXT
+from tools.build_hdfs import find
 
-LOG_ROOT = Path(os.environ.get("CESAL_LOG_ROOT", Path.home() / "Desktop" / "Log Data"))
-DEFAULT_EVENT_TRACES = LOG_ROOT / "HDFS_v1" / "preprocessed" / "Event_traces.csv"
+RAW_DIR = ROOT / "data" / "HDFS" / "raw"
 
 
 def _abnormal_rows(traces: pd.DataFrame) -> pd.DataFrame:
@@ -68,14 +67,14 @@ def build_topn_reference(traces: pd.DataFrame, top_n: int) -> pd.DataFrame:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build HDFS open-set test set and RAG knowledge base.")
-    parser.add_argument("--event_traces", default=str(DEFAULT_EVENT_TRACES),
-                        help="loghub HDFS_v1 preprocessed/Event_traces.csv")
+    parser.add_argument("--event_traces", default=None,
+                        help="loghub HDFS_v1 Event_traces.csv (default: the one in data/HDFS/raw)")
     parser.add_argument("--out_dir", default=str(ROOT / "data" / "HDFS" / "open_set"))
     parser.add_argument("--top_n", type=int, default=100,
                         help="Most frequent sequences kept per known type in the knowledge base.")
     args = parser.parse_args()
 
-    traces = pd.read_csv(args.event_traces)
+    traces = pd.read_csv(args.event_traces or find(RAW_DIR, "Event_traces.csv"))
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 

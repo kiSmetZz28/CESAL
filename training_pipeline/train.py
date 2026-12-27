@@ -6,8 +6,6 @@ import time
 from itertools import product
 from pathlib import Path
 
-from torch.backends import cudnn
-
 from cesal_core.utils import steps
 from cesal_core.utils.config import load_config, setup_logging
 from cesal_core.utils.io import mkdir
@@ -16,19 +14,16 @@ from training_pipeline.solver import Solver
 from cesal_core.utils.reproducibility import model_seed, seed_training, environment, sha256, write_json
 
 _ABOUT = """
-Train the BAT ensemble: a set of EM-AT base learners whose votes decide whether
-a window of log activity is normal.
+Train the BAT ensemble: the 81 EM-AT base learners of the grid, whose votes decide
+whether a block of log activity is normal.
 """
 
 
 def _run_one(config: argparse.Namespace) -> None:
-    if getattr(config, 'seed', None) is not None:
-        parameters = (config.num_epochs, config.k, config.e_layer_num, config.batch_size)
-        seed = model_seed(config.seed, config.dataset, parameters)
-        seed_training(seed)
-        logging.info('   Reproducible training seed: %d', seed)
-    else:
-        cudnn.benchmark = True
+    parameters = (config.num_epochs, config.k, config.e_layer_num, config.batch_size)
+    seed = model_seed(config.seed, config.dataset, parameters)
+    seed_training(seed)
+    logging.info('   Reproducible training seed: %d', seed)
     mkdir(config.model_save_path)
     solver = Solver(vars(config))
     if config.mode == 'train':
@@ -45,13 +40,15 @@ def main() -> None:
         default='configs/training/os.yaml',
         help='Path to the training YAML config.',
     )
-    parser.add_argument('--seed', type=int, default=62,
-                        help='Master seed for deterministic per-learner training (default: 62, '
-                             'the seed the published OpenStack checkpoints were trained with).')
+    parser.add_argument('--seed', type=int, default=None,
+                        help="Master seed for deterministic per-learner training (default: the "
+                             "config's seed; a config listing several seeds resolves to its first).")
     parser.add_argument('--output-dir', help='Separate directory for newly trained checkpoints.')
     args, _ = parser.parse_known_args()
 
     yaml_config = load_config(args.config)
+    if args.seed is None:
+        args.seed = int(yaml_config['seed'])
     yaml_config['seed'] = args.seed
     if args.output_dir:
         yaml_config['model_save_path'] = args.output_dir
@@ -78,7 +75,7 @@ def main() -> None:
         splits = sorted(Path(base_config['data_path']).glob('*.txt')) if 'data_path' in base_config else []
         seed_training(args.seed)
         manifest = dict(master_seed=args.seed, config=yaml_config, environment=environment(),
-                        bootstrap='Existing fixed per-combination sampling seeds from configs/training; unchanged',
+                        bootstrap='Per-learner bagging seeds from the configs/training grid (cesal_core/utils/random_state.py)',
                         inputs={str(p): sha256(p) for p in splits},
                         source_sha256={str(p.relative_to(root)): sha256(p) for p in source_files},
                         learners={}, status='running')
