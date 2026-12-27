@@ -1,28 +1,4 @@
-"""Q-BAT and hybrid over every edge trio — the OpenStack rows the paper reports (mean over all trios).
-
-The deployed edge runs one trio (configs/inference/<dataset>.yaml, `run.py infer`). The reported
-OpenStack Q-BAT and hybrid are the mean over every trio of the BAT learners, so the result does
-not rest on one trio:
-
-1. score : each learner scores the test blocks twice, in full precision and quantized. The
-           quantized model is the A8W4 arithmetic exported to the .pte (torchao's
-           int8_dynamic_activation_int4_weight) in plain PyTorch: every Linear uses its int4
-           symmetric group-32 weight, dequantized (int4_weight), and its input is fake-quantized to
-           int8 per token, asymmetric (_int8_per_token), as torchao computes them. On the GPU when
-           there is one, else on the CPU. Block score = highest Eq. 2 energy over the block's real
-           events (padding excluded), then over its inputs when a long block was cut into several.
-           Each learner keeps its BAT threshold unchanged (the paper's edge protocol). Scores are
-           cached per learner.
-2. trios : Q-BAT = 2 of 3 quantized learners; hybrid = run.py's routing (Mahalanobis distance of
-           the trio's 3 scores from its thresholds, covariance of the trio's test scores; the
-           routing_tolerance share closest to the thresholds goes to the cloud BAT = majority of all
-           full-precision learners; singular covariance -> the edge's predicted anomalies, as
-           run.py). Trios never include a learner whose F1 is 0 in full precision or quantized.
-
-run.py runs it in the cloud environment (GPU); any environment with torch works:
-  python -m cesal_inference_pipeline.all_trios --training-config T.yaml --inference-config I.yaml
-Writes trios/{scores/<learner>.npz, trios.csv, trios.json} beside the cloud thresholds (outputs/<dataset>/s<seed>/).
-"""
+"""Q-BAT and hybrid over every trio of the BAT learners (the reported OpenStack rows)."""
 import argparse
 import copy
 import csv

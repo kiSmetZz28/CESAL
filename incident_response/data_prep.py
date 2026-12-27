@@ -1,17 +1,3 @@
-"""Build the HDFS open-set classification inputs from loghub's HDFS_v1 Event_traces.csv.
-
-Outputs (default: data/HDFS/open_set/):
-  open_set_test.csv                    every unique (Type, template sequence) of abnormal blocks;
-                                       types outside the 10 known ones keep a blank label and are
-                                       evaluated as the open-set "Other anomaly type" class
-  classification_reference.csv        RAG knowledge base: up to 100 most frequent unique template
-                                       sequences per known anomaly type (default --top_n 100)
-
-Usage (from project root; Loghub's HDFS_v1 preprocessed/Event_traces.csv in data/HDFS/raw, from HDFS_v1.zip):
-  python -m incident_response.data_prep
-  python -m incident_response.data_prep --event_traces /path/to/Event_traces.csv --top_n 100
-"""
-
 import argparse
 import sys
 from pathlib import Path

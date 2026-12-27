@@ -1,19 +1,3 @@
-"""Build CESAL's anomaly queues from the HDFS collaborative LAD outputs (paper Sec. 3.1).
-
-A test block is detected as abnormal when CESAL's final block decision (edge Q-BAT, with the
-routed blocks decided by the cloud BAT) flags it. Each detected block becomes an incident record:
-
-  Q_C  queue_cloud.csv   the block was verified by the cloud-side BAT
-  Q_E  queue_edge.csv    the block was decided locally by the edge-side Q-BAT
-
-Records hold the block ID, its template events in log order (data/HDFS/test_blocks.csv, written by
-tools/build_hdfs.py) and detection metadata. `ground_truth` (1 = abnormal block) is kept for
-evaluation only.
-
-Usage (from project root):
-  python -m incident_response.queues --config configs/llm/hdfs.yaml
-"""
-
 import argparse
 import json
 import logging

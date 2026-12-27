@@ -1,9 +1,3 @@
-"""Tests for the Table 1 response-workflow mapping (incident_response/workflows.py).
-
-The mapping w = Ω(â) is the paper's controlled-response step: a classified
-anomaly type selects a predefined workflow, and an unknown type never triggers
-automated mitigation.
-"""
 import pytest
 
 from incident_response.labels import KNOWN_LABELS, OTHER_LABEL

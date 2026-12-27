@@ -1,16 +1,3 @@
-# CESAL — ACSAC 2026 artifact submission metadata
-# Requirements: https://www.acsac.org/2026/submissions/papers/artifacts/
-# Packaging tool: https://github.com/jelenamirkovic/artmeta
-#
-# These are the official tool's fields. Badges requested for evaluation are
-# Available, Functional and Reproduced. The tool's single badge field below
-# requests evaluation toward Reproduced.
-#
-# To regenerate with artmeta.py, use Python >= 3.11 with termcolor and tomli_w.
-# Keep the populated answers. For questions the tool does not save, answer:
-# public infrastructure: n (not yet validated there); more claims: y after
-# claims 1-3, n after claim 4; survey instruments only: n.
-
 badge = "r"
 artifact_url = "https://github.com/kiSmetZz28/CESAL"
 cd = "b" # Source code, data builders for the public Loghub logs, and the HDFS open-set classification data.

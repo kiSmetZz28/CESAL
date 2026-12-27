@@ -1,20 +1,3 @@
-"""Process CESAL anomaly queues with the LLM-based open-set classification and response module.
-
-Every queued incident (incident_response.queues) is classified into a known anomaly type or
-"Other anomaly type", then mapped to its predefined response workflow (paper Table 1). Identical
-template-event sequences are classified once; each classification is appended to a per-model cache
-as soon as it finishes, so an interrupted run resumes where it stopped.
-
-Outputs in <queue_dir>/:
-  classified_<model>.csv    one row per unique sequence: label, decision source, retrieval evidence, raw LLM output
-  incidents_<model>.csv     one row per queued incident: queue, detection metadata, label, selected workflow
-  evaluation_<model>.csv    per-class metrics on detected abnormal blocks whose anomaly type is known
-
-Usage (from project root):
-  python -m incident_response.process_queues --config configs/llm/hdfs.yaml
-  python -m incident_response.process_queues --config configs/llm/hdfs.yaml --model qwen2.5-7b-instruct
-"""
-
 import argparse
 import json
 import logging

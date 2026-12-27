@@ -1,34 +1,4 @@
-"""Build the OpenStack detection data (data/OpenStack) from the Loghub raw logs.
-
-Input (--raw_dir, default data/OpenStack/raw): the Loghub OpenStack files
-  openstack_normal1.log   openstack_normal2.log   openstack_abnormal.log   anomaly_labels.txt
-They are in Loghub's OpenStack.tar.gz (https://zenodo.org/records/8196385), which
-`python run.py data os` downloads and unpacks there (tools/download_data.py).
-
-Steps
-  1. One Drain pass over the three logs together (Loghub's OpenStack settings: log format,
-     st 0.5, depth 5, plus UUID / long-hex masks), so all files share one template set.
-     Wildcards that only ever hold a few plain words ("VM Started / Paused / Stopped") are put
-     back into the template. Event IDs 1..K by first appearance (normal1, normal2, abnormal).
-  2. Blocks are clock-aligned 180-second windows of all parsed lines, in file order.
-     train.txt: the windows of openstack_normal1.log.
-     test.txt:  the windows of openstack_abnormal.log, then those of openstack_normal2.log
-                (the two test logs in time order; they do not overlap in time).
-  3. Labels from anomaly_labels.txt: a line is anomalous if it names one of the four listed
-     VM instances; a window is abnormal if it holds an anomalous line.
-  4. Per event, the duration its line reports ("Took <x> seconds ..."), else 0.
-
-Output (--out_dir, default data/OpenStack)
-  train.txt, test.txt          one line per block: its event IDs in log order
-  test_labels.txt              per test event: the label of its block (1 = abnormal)
-  train_params.txt, test_params.txt   per event: the reported duration in seconds, else 0
-  windows.csv                  one row per test block (source log, time span, events, label)
-  templates.csv                event ID -> Drain template
-  report.json                  counts
-
-Needs Loghub's logparser (Python 3.7; see README, "Installation"):
-  conda run -n logparser python tools/build_openstack.py
-"""
+"""Build data/OpenStack (180-second windows of Drain events) from the Loghub raw logs."""
 import argparse
 import csv
 import hashlib

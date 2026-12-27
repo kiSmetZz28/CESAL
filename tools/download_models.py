@@ -1,16 +1,3 @@
-"""Download the prepared BAT and Q-BAT models of a dataset from the CESAL Google Drive folder.
-
-Each zip holds one seed's models with the paths of the project root:
-  bat   checkpoints/bat/<dataset>/s<seed>/*.pth (81 learners) + outputs/<dataset>/s<seed>/thresholds_cloud.yaml
-  qbat  checkpoints/qbat/<dataset>/s<seed>/*.pte (OpenStack: all 81 learners; HDFS: the deployed trio)
-        + thresholds_edge.yaml/.json (OpenStack also thresholds_cloud.yaml, the threshold of each .pte)
-Each download is checked against its MD5 checksum. Files already in place are kept; a different
-file at the same path stops the download.
-
-Usage (from project root):
-  python tools/download_models.py os|hdfs [bat|qbat] [SEED ...]
-"""
-
 import sys
 import zipfile
 import zlib

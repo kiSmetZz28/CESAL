@@ -1,7 +1,3 @@
-# OpenStack collaborative LAD (edge Q-BAT + cloud BAT). Template over the master seeds of
-# configs/training/os.yaml; run.py resolves '{seed}' and runs each seed. Reported rows: BAT, and Q-BAT /
-# hybrid as the mean over every Q-BAT trio of the grid (report_trios: all; python run.py trios os).
-# The deployed trio below runs end to end on the edge runtime (python run.py infer os).
 seeds: [59, 82, 11, 67, 80]
 
 dataset: "Openstack"

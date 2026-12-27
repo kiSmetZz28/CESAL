@@ -1,16 +1,3 @@
-"""Predefined controlled-response workflows for HDFS anomaly types (paper Table 1).
-
-select_workflow() implements the workflow mapping w = Ω(â): each known anomaly type maps to its
-predefined workflow; OTHER_LABEL ("Unknown Anomaly Types") maps to human investigation and never
-triggers automated mitigation. Steps that submit administrator approval are marked
-requires_approval; steps that escalate are marked escalation. This module selects workflows
-only; it does not execute actions against a cluster.
-
-Usage (from project root):
-  python -m incident_response.workflows --label "Replica immediately deleted"
-  python -m incident_response.workflows --results outputs/hdfs/llm/results_Qwen_Qwen2.5-14B-Instruct.csv
-"""
-
 import argparse
 import sys
 from dataclasses import dataclass

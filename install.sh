@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# CESAL one-command installation (README, "Installation"): creates the three
-# Conda environments (cesal-edge, cesal-cloud, logparser), installs their pinned requirements
-# and CESAL, and fetches the pre-built ExecuTorch 0.5.0 runtime. Safe to re-run: existing
-# environments are reused.
-#
-#   ./install.sh    then: conda activate cesal-edge && python run.py data os
-#
-# Linux x86-64 only (executor_runner is an x86-64 binary; on Windows use WSL2).
-# Docker users can skip this: the Dockerfile builds the same environments.
 set -euo pipefail
 
 EDGE_ENV="${EDGE_ENV:-cesal-edge}"

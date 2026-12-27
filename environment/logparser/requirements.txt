@@ -1,6 +1,3 @@
-# Python 3.7 environment for tools/build_openstack.py (Loghub's Drain parser, logparser3).
-#     conda create -yn logparser python=3.7
-#     conda run -n logparser pip install -r environment/logparser/requirements.txt
 logparser3==1.0.4
 joblib==1.3.2
 numpy==1.21.6

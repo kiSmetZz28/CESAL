@@ -1,6 +1,3 @@
-# OpenStack BAT training. Template over the master seeds: run.py writes one resolved config per seed
-# (outputs/os/s<seed>/config/training.yaml, '{seed}' filled in) and runs every stage per seed. Loaded
-# directly, this file resolves to its first seed.
 seeds: [59, 82, 11, 67, 80]
 
 lr: 0.0001

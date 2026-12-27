@@ -1,6 +1,3 @@
-"""EM-AT base learner (paper Sec. 3.5.1): the Anomaly Transformer encoder plus
-EM-GMM automated thresholding.
-"""
 import logging
 from typing import List, Tuple
 

@@ -1,50 +1,4 @@
-"""Cross-platform entry point for CESAL pipelines.
-
-Usage
------
-  python run.py check                      # software checks, grouped by component
-  python run.py data     [DATASET] [--raw_dir DIR]   # download the Loghub raw logs, build data/<dataset>
-  python run.py smoke                      # small real OpenStack edge-to-cloud experiment
-  python run.py all      [DATASET]          # data → BAT → Q-BAT → detection → summary (hdfs also classifies + responds)
-  python run.py download [DATASET] [bat|qbat]   # the prepared BAT and Q-BAT models (Google Drive)
-  python run.py train    [DATASET]
-  python run.py eval     [DATASET] [VOTING]
-  python run.py convert  [DATASET] [all]
-  python run.py infer    [DATASET] [RATIO]
-  python run.py trios    [DATASET]          # Q-BAT and hybrid over every trio (OpenStack's reported rows)
-  python run.py summary  [DATASET]          # BAT, Q-BAT and hybrid per seed (and the mean over seeds)
-  python run.py sweep    [DATASET] [RATIOS]
-  python run.py classify [MODELS]
-  python run.py respond  [MODEL]
-  python run.py help
-
-DATASET is os (OpenStack, the default) or hdfs.
-
-Seeds
------
-  Every stage runs each master seed its configs list (configs/training/<dataset>.yaml, `seeds`):
-  OpenStack 59 82 11 67 80 (reported: the mean over the 5 seeds), HDFS 44. Add --seed N (or
-  --seed 59,82) to run only those. Each seed's resolved configs and results are in
-  outputs/<dataset>/s<seed>/. all is resumable: stages whose results exist are skipped; --redo
-  runs them again.
-
-Examples
---------
-  python run.py data os                   # OpenStack.tar.gz -> data/OpenStack/raw -> data/OpenStack
-  python run.py data hdfs --raw_dir ~/loghub/HDFS_v1   # an unpacked HDFS_v1.zip elsewhere
-  python run.py all os                    # 5 seeds: BAT, Q-BAT, hybrid, then the 5-seed summary
-  python run.py all hdfs                  # seed 44: detection → classification → response
-  python run.py download os               # prepared models of the 5 seeds; all os then skips train/convert
-  python run.py train os --seed 59
-  python run.py eval hdfs all
-  python run.py convert os                # export the deployed Q-BAT trio of every seed
-  python run.py infer os 0.2              # escalate 20% of the blocks to the cloud
-  python run.py trios os
-  python run.py summary os
-  python run.py sweep hdfs 0.05,0.1,0.2,0.3
-  python run.py classify qwen2.5-14b-instruct
-  python run.py respond
-"""
+"""CESAL command-line entry point (python run.py help)."""
 
 import os
 import subprocess
@@ -448,6 +402,55 @@ def _all(dataset: str, seeds: list, redo: bool) -> int:
     return _summary(dataset, seeds)
 
 
+_HELP = """Cross-platform entry point for CESAL pipelines.
+
+Usage
+-----
+  python run.py check                      # software checks, grouped by component
+  python run.py data     [DATASET] [--raw_dir DIR]   # download the Loghub raw logs, build data/<dataset>
+  python run.py smoke                      # small real OpenStack edge-to-cloud experiment
+  python run.py all      [DATASET]          # data → BAT → Q-BAT → detection → summary (hdfs also classifies + responds)
+  python run.py download [DATASET] [bat|qbat]   # the prepared BAT and Q-BAT models (Google Drive)
+  python run.py train    [DATASET]
+  python run.py eval     [DATASET] [VOTING]
+  python run.py convert  [DATASET] [all]
+  python run.py infer    [DATASET] [RATIO]
+  python run.py trios    [DATASET]          # Q-BAT and hybrid over every trio (OpenStack's reported rows)
+  python run.py summary  [DATASET]          # BAT, Q-BAT and hybrid per seed (and the mean over seeds)
+  python run.py sweep    [DATASET] [RATIOS]
+  python run.py classify [MODELS]
+  python run.py respond  [MODEL]
+  python run.py help
+
+DATASET is os (OpenStack, the default) or hdfs.
+
+Seeds
+-----
+  Every stage runs each master seed its configs list (configs/training/<dataset>.yaml, `seeds`):
+  OpenStack 59 82 11 67 80 (reported: the mean over the 5 seeds), HDFS 44. Add --seed N (or
+  --seed 59,82) to run only those. Each seed's resolved configs and results are in
+  outputs/<dataset>/s<seed>/. all is resumable: stages whose results exist are skipped; --redo
+  runs them again.
+
+Examples
+--------
+  python run.py data os                   # OpenStack.tar.gz -> data/OpenStack/raw -> data/OpenStack
+  python run.py data hdfs --raw_dir ~/loghub/HDFS_v1   # an unpacked HDFS_v1.zip elsewhere
+  python run.py all os                    # 5 seeds: BAT, Q-BAT, hybrid, then the 5-seed summary
+  python run.py all hdfs                  # seed 44: detection → classification → response
+  python run.py download os               # prepared models of the 5 seeds; all os then skips train/convert
+  python run.py train os --seed 59
+  python run.py eval hdfs all
+  python run.py convert os                # export the deployed Q-BAT trio of every seed
+  python run.py infer os 0.2              # escalate 20% of the blocks to the cloud
+  python run.py trios os
+  python run.py summary os
+  python run.py sweep hdfs 0.05,0.1,0.2,0.3
+  python run.py classify qwen2.5-14b-instruct
+  python run.py respond
+"""
+
+
 def main() -> None:
     argv, only_seeds, redo = _split_flags(sys.argv[1:])
     command = argv[0] if argv else "help"
@@ -554,11 +557,11 @@ def main() -> None:
         sys.exit(subprocess.run([cloud_py, str(_ROOT / "run.py"), "respond"], cwd=str(_ROOT)).returncode)
 
     elif command in ("help", "--help", "-h"):
-        print(__doc__)
+        print(_HELP)
 
     else:
         print(f"[run] Unknown command: '{command}'", file=sys.stderr)
-        print(__doc__, file=sys.stderr)
+        print(_HELP, file=sys.stderr)
         sys.exit(1)
 
 

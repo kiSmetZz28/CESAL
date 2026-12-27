@@ -1,13 +1,3 @@
-"""Routing-ratio sweep: run the pipeline at several ratios and tabulate the results.
-
-The routing ratio is the fraction of blocks escalated to the cloud. Only routing, cloud
-and merge depend on it, so the edge scan runs once and is reused.
-
-Usage (from project root):
-    python -m cesal_inference_pipeline.sweep --config outputs/os/s59/config/inference.yaml \\
-        --ratios 0.05,0.1,0.2,0.3
-    python run.py sweep os 0.05,0.1,0.2,0.3
-"""
 import argparse
 import csv
 import logging

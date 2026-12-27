@@ -1,22 +1,3 @@
-"""Evaluate the RAG-enhanced LLM open-set incident classifier on HDFS abnormal sequences.
-
-Evaluates paper Table 7 macro-averaged P/R/F1 for four LLM backbones.
-Also exports per-class metrics. Summary CSV scores are fractions (0-1);
-terminal scores and the per-class F1 pivot are percentages.
-
-Usage (from project root):
-  python -m incident_response.evaluate --config configs/llm/hdfs.yaml
-  python -m incident_response.evaluate --config configs/llm/hdfs.yaml --models qwen2.5-14b-instruct
-
-Outputs in <output_dir>/:
-  results_<model>.csv          per-sequence predictions, retrieval evidence, raw LLM output
-  report_<model>.txt           sklearn classification report
-  model_summary.csv            accuracy, macro/weighted P/R/F1, timing, effective thresholds
-  per_class_metrics_long.csv   per-class P/R/F1/support for every model
-  per_class_f1_table.csv       per-class F1 (%) pivot, one column per model
-"""
-
-
 import argparse
 import gc
 import json

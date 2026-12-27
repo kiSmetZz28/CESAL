@@ -1,7 +1,3 @@
-"""Tests for the shared step reporter (cesal_core/utils/steps.py): the numbered step
-lifecycle, its terminal output, and the cross-process handoff that lets the cloud process
-continue the edge process's run.
-"""
 import pytest
 
 from cesal_core.utils import steps

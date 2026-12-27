@@ -1,18 +1,3 @@
-"""RAG-enhanced LLM open-set classifier for HDFS abnormal template-event sequences.
-
-Known anomaly types are classified into their fixed labels; any sequence that no known
-class plausibly explains is assigned OTHER_LABEL (the paper's "Unknown Anomaly Types").
-
-Decision flow (predict_one):
-  1. best retrieval score < open_set_threshold            → Other (open_set_threshold)
-  2. best score ≥ high_confidence_threshold                → top retrieved label, LLM bypassed
-  3. ≥30% of input event tokens absent from all references → Other (novel tokens)
-  4. majority_ratio < 0.6 and best score < 0.78            → Other (diversity)
-  5. top-2 score gap < 0.04 and avg score < 1.15×threshold → Other (uncertain)
-  6. LLM chooses one label from the candidate set; an LLM "Other" is overridden by the
-     top retrieved label when retrieval is focused (majority ≥ 0.8, best score ≥ 0.72)
-"""
-
 import ast
 import difflib
 import re

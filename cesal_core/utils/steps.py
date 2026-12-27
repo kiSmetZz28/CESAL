@@ -1,24 +1,3 @@
-"""Uniform step-by-step progress reporting for the CESAL pipelines.
-
-Every runner (training, evaluation, export, cesal_inference_pipeline.run, cloud_runner.py,
-the all-trio evaluation, incident response) reports through one :class:`StepReporter`, so the
-terminal and log file show the same numbered steps.
-
-    rep = StepReporter("infer", dataset="HDFS", steps=INFER_STEPS)
-    with rep.step("edge") as st:
-        st.expect("learners", 3)
-        ...
-        st.tick("learners")
-        st.outcome(**{"flagged anomalous": 5912})
-    rep.finish(outputs="outputs/hdfs")
-
-Inference spans two processes: the edge runner does steps 1-2, then cloud_runner.py
-does 3-4. The parent calls :meth:`StepReporter.export` and the child passes
-``adopt=<path>``, so numbering continues and the summary covers all four steps.
-Stage modules reach the active step via :func:`current`, which returns a no-op step
-outside a run.
-"""
-
 import json
 import logging
 import os

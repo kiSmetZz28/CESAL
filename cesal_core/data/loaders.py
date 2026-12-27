@@ -1,41 +1,3 @@
-"""Block inputs for the EM-AT learners: one model input per block, blocks in time order.
-
-A data folder (tools/build_openstack.py, tools/build_hdfs.py) holds
-
-  train.txt             one line per training block (the normal blocks of the training period)
-  test.txt              one line per test block, in time order, normal and abnormal mixed
-  test_labels.txt       per test event: the label of its block (1 = abnormal)
-  <split>_params.txt    OpenStack only, per event: the duration its log line reports, else 0
-
-A line holds the block's event (template) ids. OpenStack's blocks are 180 s clock-aligned windows
-of all log lines; HDFS's blocks are the lines of one HDFS block id.
-
-Each event's features: the previous data_seq_len - 1 events of its block and the event itself, as
-indices of one vocabulary shared by train and test ('no event' = len(vocab), the padding event).
-event_mapping 'shared' numbers the templates in sorted order; 'shared_unseen_first' puts the
-templates absent from train.txt first, so after scaling they fall outside the range the model was
-trained on (no labels are used). Optional extra features:
-
-  duration_feature   (OpenStack) the duration the line reports minus the median training value for
-                     the same template: 1 column.
-  count_features     (HDFS) the block's template counts, log(1 + count) per template of the
-                     vocabulary, and their kNN consistency with the training blocks (_conditional_brier):
-                     2 x len(vocab) columns, each scaled by its own training deviation, at least
-                     COUNT_STD_FLOOR.
-
-Features are standardized with a scaler fit on the training events. A block is one input of
-win_size positions padded with the padding event's row; its targets are the events' labels (test)
-or 0 (train), and PADDING at padded positions, so scoring leaves padding out. A block longer than
-win_size is cut into consecutive inputs of at most block_chunk events (block_chunk unset: win_size);
-input_groups gives each input its block index, and the block's score is the highest of its inputs'.
-
-Bagging: each learner trains on a bootstrap draw of whole training blocks (with replacement, kept
-in time order), drawn with the learner's bagging seed (cesal_core/utils/random_state.py). bootstrap
-'blocks' draws uniformly; 'blocks_sqrt' draws block i with probability proportional to n(c_i)^(-1/2),
-n(c_i) the number of training blocks with the same template-count composition, so rare normal
-compositions are seen more often. The 'val' split is the learner's out-of-bag training blocks
-(early stopping, checkpoint choice and, with threshold_data out_of_bag, the EM-GMM pool).
-"""
 import collections
 import logging
 import os
@@ -245,9 +207,9 @@ class BlockLoader(object):
 
         data = X_train.numpy()
         self.scaler = StandardScaler()
-        with np.errstate(invalid='ignore'):   # constant columns (variance rounding below 0) get scale 1
+        with np.errstate(invalid='ignore'):
             self.scaler.fit(data)
-        if count_features:   # counts and consistency: per template, scale at least COUNT_STD_FLOOR
+        if count_features:
             w = 2 * len(vocab)
             std = np.sqrt(data[:, -w:].var(axis=0))
             self.scaler.scale_[-w:] = np.maximum(std, COUNT_STD_FLOOR)
@@ -262,9 +224,9 @@ class BlockLoader(object):
             bounds = np.cumsum([0] + train_lengths)
             drawn = _draw_blocks(len(train_lengths), random_number, bootstrap, path_train)
         out_of_bag = None
-        if mode == 'val':   # the complement of this learner's draw (same seed)
+        if mode == 'val':   
             out_of_bag = np.setdiff1d(np.arange(len(train_lengths)), drawn)
-        if mode == 'train':   # the drawn blocks in time order, each with its events in order
+        if mode == 'train':   
             picks = np.sort(drawn)
             data = np.concatenate([data[bounds[i]:bounds[i + 1]] for i in picks])
             self.bootstrap_windows = picks

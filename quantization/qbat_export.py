@@ -1,16 +1,3 @@
-"""Convert trained EMAT checkpoints to quantized ExecuTorch .pte files (Q-BAT).
-
-Each .pte file is a self-contained, A8W4-quantized model that runs on the
-ExecuTorch CPU backend. The exported model takes one input tensor of shape
-[1, win_size, input_c] (one block) and returns a 1-D energy tensor of length win_size.
-
-Usage — convert the learners of one seed's deployed trio (run.py convert does this):
-    python quantization/qbat_export.py --config outputs/os/s59/config/training.yaml \\
-        --learners e6_k4_l3_b32,e6_k4_l3_b64,e6_k5_l3_b64 --output_dir checkpoints/qbat/os/s59
-
-Usage — convert every learner of the grid:
-    python quantization/qbat_export.py --config outputs/os/s59/config/training.yaml --all
-"""
 import argparse
 import logging
 import os

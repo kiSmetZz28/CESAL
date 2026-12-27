@@ -1,6 +1,3 @@
-# Cloud environment (cesal-cloud) — BAT training and cloud inference, plus the LLM-based
-# incident classification and response module (incident_response/).
-# Install with:  pip install -r environment/cloud/requirements.txt --extra-index-url https://download.pytorch.org/whl/cu124
 absl-py==2.2.2
 accelerate==1.2.1
 asttokens

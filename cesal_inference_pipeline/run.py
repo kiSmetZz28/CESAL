@@ -1,12 +1,3 @@
-"""Inference pipeline orchestrator.
-
-1. edge   : the Q-BAT trio scores every test block          [cesal-edge]
-2. route  : Mahalanobis routing selects blocks              [cesal-edge]
-3. cloud  : BAT re-scores the routed blocks                 [cesal-cloud, subprocess]
-4. hybrid : merge predictions and report metrics            [cesal-cloud, subprocess]
-
-Steps 3-4 run cloud_runner.py under the interpreter from _detect_cloud_python().
-"""
 import argparse
 import logging
 import os

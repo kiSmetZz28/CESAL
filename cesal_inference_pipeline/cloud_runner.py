@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Cloud inference phase — runs in the cloud conda env (cesal-cloud).
-
-Reads the intermediate files saved by the edge phase (cesal_inference_pipeline/run.py) and
-runs the BAT ensemble on the routed blocks, then merges the verdicts.
-
-Usage (from project root):
-    python cesal_inference_pipeline/cloud_runner.py --config outputs/os/s59/detect/effective_config.yaml
-"""
 import argparse
 import logging
 import os

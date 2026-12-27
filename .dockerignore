@@ -1,7 +1,3 @@
-# The image carries the tracked repository only. Everything below is either mounted at run
-# time (raw logs and built data, checkpoints, outputs), installed during the build
-# (ExecuTorch), fetched on first use (LLM weights), or local state.
-
 # ── Git and editor state ─────────────────────────────────────────────────────
 .git/
 .agents/

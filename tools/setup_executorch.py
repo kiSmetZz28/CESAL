@@ -1,11 +1,3 @@
-"""Fetch and install the pre-built ExecuTorch 0.5.0 runtime.
-
-The edge stage runs the Q-BAT `.pte` models through it (`run.py convert`/`infer`/`all`).
-
-Usage (from project root):
-  python tools/setup_executorch.py
-"""
-
 import subprocess
 import sys
 import zipfile

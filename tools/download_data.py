@@ -1,13 +1,3 @@
-"""Download the Loghub raw logs of a dataset into data/<dataset>/raw.
-
-The archives are Loghub's OpenStack.tar.gz and HDFS_v1.zip (Zenodo record 8196385), mirrored in the
-CESAL Google Drive folder. Each download is checked against Loghub's published MD5 checksum and
-unpacked; nothing is downloaded when the raw files are already in place.
-
-Usage (from project root):
-  python tools/download_data.py os|hdfs
-"""
-
 import hashlib
 import sys
 import tarfile

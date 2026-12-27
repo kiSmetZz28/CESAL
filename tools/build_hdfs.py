@@ -1,32 +1,4 @@
-"""Build the HDFS detection data (data/HDFS) from the Loghub HDFS_v1 logs.
-
-Input (--raw_dir, default data/HDFS/raw): Loghub's HDFS_v1 files
-  HDFS.log                         the raw log, 11,175,629 lines
-  preprocessed/anomaly_label.csv   block labels (also accepted next to HDFS.log)
-They are in Loghub's HDFS_v1.zip (https://zenodo.org/records/8196385), which `python run.py data hdfs`
-downloads and unpacks there (tools/download_data.py).
-
-Steps
-  1. Each line of HDFS.log is matched to one of Loghub's 29 HDFS templates (E1..E29) and assigned to
-     the block it names. A block's events are its lines in log order; blocks are in the order of their
-     first line.
-  2. The first 80% of the blocks form the training period: its normal blocks are train.txt; its
-     abnormal blocks are left out (training uses normal blocks only). Every later block is in test.txt,
-     normal and abnormal mixed, in time order.
-  3. Test events whose template never occurs in train.txt become one unknown template, 99.
-  4. Each block's events are sorted by template ID (the block's composition).
-  5. After each training block that holds the deletion events E21 / E23, a copy of the block
-     without them: the same block before its deletion. Blocks near the end of the log end
-     before their deletion events, so many test blocks have none.
-
-Output (--out_dir, default data/HDFS)
-  train.txt, test.txt   one line per block: its template IDs (E5 -> 5)
-  test_labels.txt       per test event: the label of its block (1 = abnormal)
-  test_blocks.csv       one row per test block: BlockId, events in log order, label
-  report.json           counts
-
-Usage: python tools/build_hdfs.py [--raw_dir <HDFS_v1 folder>] [--out_dir data/HDFS]
-"""
+"""Build data/HDFS (one block per block ID) from the Loghub HDFS_v1 logs."""
 import argparse
 import json
 import re

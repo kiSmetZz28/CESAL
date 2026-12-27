@@ -1,7 +1,3 @@
-# CESAL artifact image (ghcr.io/kismetzz28/cesal): the three Conda environments and the ExecuTorch
-# runtime, built as in README Step 1. Raw logs, checkpoints and LLM weights are not baked in:
-# `run.py data`, `run.py download` and the first `run.py classify` fetch them into the volumes
-# mounted by the README's docker run.
 # linux/amd64 + Ubuntu 24.04: executor_runner is x86-64 and needs glibc >= 2.38.
 FROM --platform=linux/amd64 ubuntu:24.04
 

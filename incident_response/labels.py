@@ -1,9 +1,3 @@
-"""HDFS anomaly type label set shared by the classifier and the response workflows.
-
-Kept free of heavy imports so that light-weight consumers can map
-labels to workflows without loading torch or scikit-learn.
-"""
-
 # HDFS anomaly type IDs (loghub HDFS_v1 Event_traces.csv "Type") of the 10 known classes
 TYPE_TO_TEXT = {
     5: "Namenode not updated after deleting block",
