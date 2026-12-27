@@ -87,25 +87,15 @@ python run.py data os
 
 For each dataset, `run.py data`:
 1. downloads Loghub's archive (`OpenStack.tar.gz` or `HDFS_v1.zip`) from the [CESAL data folder](https://drive.google.com/drive/folders/12wRdNl1mCsRojqOptp56MAe6V0XH4UD6) on Google Drive, unless the raw files are already in place;
-2. checks it against the MD5 checksum of Loghub's release on Zenodo ([record 8196385](https://zenodo.org/records/8196385));
-3. unpacks it into `data/<dataset>/raw/`;
-4. builds the model inputs in `data/<dataset>/`.
+2. unpacks it into `data/<dataset>/raw/`;
+3. builds the model inputs in `data/<dataset>/`.
 
-Both datasets are public benchmarks of machine-generated system logs, with no personal data. To download by hand, get the two archives from the folder or from Zenodo, then unpack them:
+Both datasets are public benchmarks of machine-generated system logs, with no personal data. To download by hand, get the two archives from the folder or from Loghub's release on [Zenodo](https://zenodo.org/records/8196385), then unpack them:
 
 ```bash
 mkdir -p data/OpenStack/raw && tar -xzf OpenStack.tar.gz -C data/OpenStack/raw
 mkdir -p data/HDFS/raw && unzip HDFS_v1.zip -d data/HDFS/raw
 ```
-
-| Dataset   | The builder reads (in `data/<dataset>/raw/`)                                                      | It writes                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| OpenStack | `openstack_normal1.log`, `openstack_normal2.log`, `openstack_abnormal.log`, `anomaly_labels.txt` | `data/OpenStack/`: `train.txt`, `test.txt`, `test_labels.txt`, windows and templates   |
-| HDFS      | `HDFS.log`, `preprocessed/anomaly_label.csv`                                                      | `data/HDFS/`: `train.txt`, `test.txt`, `test_labels.txt`, `test_blocks.csv`            |
-
-- **What the builders do.** OpenStack ([tools/build_openstack.py](tools/build_openstack.py)) parses the logs with Drain and cuts them into 180-second windows. HDFS ([tools/build_hdfs.py](tools/build_hdfs.py)) matches each line to one of Loghub's 29 HDFS templates and makes one block per block ID, in time order: the normal blocks of the first 80% are the training set, and the last 20% are the test set.
-- **Other folders.** If the logs are elsewhere, add `--raw_dir DIR`; nothing is downloaded then. If a file is missing, the builder names it.
-- **Classification data.** `data/HDFS/open_set/` holds the classification test set and knowledge base, and comes with the repository. `python -m incident_response.data_prep` rebuilds it from `preprocessed/Event_traces.csv` of `HDFS_v1.zip`.
 
 ### Step 3. Check the installation
 
